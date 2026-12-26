@@ -11,11 +11,11 @@ A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts
 
 ## Platforms
 
-| Platform | Plan |
-| --- | --- |
-| Linux | First version |
-| Windows and macOS | Likely later |
-| WebAssembly (browser) | Possible, but less likely |
+| Platform                  | Plan                      |
+| ------------------------- | ------------------------- |
+| Linux                     | First version             |
+| Windows and macOS         | Likely later              |
+| WebAssembly (browser)     | Possible, but less likely |
 
 There will not be a command-line version.
 
