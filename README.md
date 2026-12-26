@@ -1,13 +1,23 @@
 # Gridfinity Generator
 
-A generator for [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It will produce STL files ready for 3D printing.
+A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It will run on Linux first and create STL and 3MF files ready for 3D printing.
 
 **Status:** just started. There is no working code yet, so everything below describes the plan.
 
 ## Approach
 
 - **Direct mesh generation.** Meshes are built directly, without a CAD library. Shapes are modelled as rounded rectangles at different heights, joined together.
-- **Library first.** The geometry lives in a library crate with a thin command-line program on top, so a browser version can come later.
+- **Library first.** The geometry lives in a library crate, separate from the desktop app, so other versions can share it.
+
+## Platforms
+
+| Platform | Plan |
+| --- | --- |
+| Linux | First version |
+| Windows and macOS | Likely later |
+| WebAssembly (browser) | Possible, but less likely |
+
+There will not be a command-line version.
 
 ## Roadmap
 
@@ -18,6 +28,8 @@ A generator for [Gridfinity](https://gridfinity.xyz/) storage parts, written in 
 
 ### Next
 
+- [ ] Linux desktop app
+- [ ] 3MF export
 - [ ] Hollow bins
 - [ ] Baseplates
 
