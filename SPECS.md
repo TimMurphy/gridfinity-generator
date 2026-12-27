@@ -17,12 +17,26 @@ What Gridfinity Generator does, and the decisions behind it. See the [README](RE
 
 There will not be a command-line version.
 
+## Desktop app
+
+- Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
+- Opens maximised, keeping the title bar and close button.
+- Uses one high contrast theme, whatever the system theme is: white on black, with yellow for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
+- Makes hollow bins. It asks for length × width × height in units, using number boxes, and starts at 1 × 1 × 3.
+- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (965.5 mm and 994 mm). They are the app's limits, not the library's.
+- Shows the outside size of the bin.
+- Saves STL through the system's save dialog, and suggests a name such as `bin-1x1x3.stl`.
+- Adds `.stl` to any name that does not end in it. If that file already exists, it shows an error instead of replacing it.
+- Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
+- Closing the app waits for a file that is being written.
+- Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available.
+
 ## Dimensions
 
 All sizes are in millimetres, with Z pointing up. Parts are centred on the Z axis and stand on `z = 0`.
 
 - **Grid pitch:** 42 mm.
-- **Clearance:** 0.5 mm, so a 1x1 part is 41.5 mm wide and deep.
+- **Clearance:** 0.5 mm, so a 1x1 part is 41.5 mm wide and deep, and each extra grid square adds 42 mm.
 - **Outside corner radius:** 3.75 mm.
 - **Height unit:** 7 mm, including the foot.
 
@@ -41,12 +55,12 @@ A solid 1x1 foot. It is 35.6 mm wide at the bottom and 41.5 mm at the top.
 
 ### Hollow bin
 
-A 1x1 bin with an open top and no stacking lip. The first height unit is solid, with walls above it. The wall thickness and floor height are our own choices, not figures from the Gridfinity specification.
+A bin with an open top and no stacking lip. Length runs along X and width along Y. There is a foot under every grid square, and the feet join at the top, 4.75 mm up. The rest of the first height unit is solid, with walls above it. There are no dividers, so the inside is one open space. The wall thickness and floor height are our own choices, not figures from the Gridfinity specification.
 
 | Part of the bin         | Size                    |
 | ----------------------- | ----------------------- |
-| Outside width and depth | 41.5 mm                 |
-| Inside width and depth  | 39.1 mm                 |
+| Outside length or width | 42 mm × units - 0.5 mm  |
+| Inside length or width  | 42 mm × units - 2.9 mm  |
 | Wall thickness          | 1.2 mm                  |
 | Inside floor            | 7 mm above the base     |
 | Height                  | 2 units (14 mm) or more |
@@ -71,10 +85,11 @@ A 1x1 bin with an open top and no stacking lip. The first height unit is solid, 
 
 ### Next
 
-- [ ] Linux desktop app
+- [x] Linux desktop app: choose a size and save as STL
+- [ ] 3D preview in the desktop app
 - [ ] 3MF export
 - [x] Hollow 1x1 bins
-- [ ] Bins larger than 1x1
+- [x] Bins larger than 1x1
 - [ ] Baseplates
 
 ### Later

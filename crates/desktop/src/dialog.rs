@@ -1,0 +1,82 @@
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use log::{Level, LevelFilter, Log, Metadata, Record};
+
+/// The error logged by the last kind of dialog that the dialog library tried.
+static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+/// Asks where to save an STL. Returns `None` if the user cancelled, or a
+/// message to show the user if the dialog could not be opened.
+///
+/// Only one dialog may be open at a time.
+pub fn ask_where_to_save(file_name: &str) -> Result<Option<PathBuf>, String> {
+    take_error();
+    let path = rfd::FileDialog::new()
+        .set_title("Save STL")
+        .add_filter("STL", &["stl"])
+        .set_file_name(file_name)
+        .save_file();
+    match (path, take_error()) {
+        (None, Some(error)) => Err(format!("Could not open the save dialog: {error}")),
+        (path, _) => Ok(path),
+    }
+}
+
+/// Prints warnings and errors, and notices when a dialog fails. `rfd` returns
+/// the same value for that as for cancelling, so its log is the only clue. It
+/// logs nothing if the desktop accepts the request but then shows no dialog, so
+/// that still looks like cancelling.
+pub fn install_logger() {
+    if log::set_logger(&Logger).is_ok() {
+        log::set_max_level(LevelFilter::Warn);
+    }
+}
+
+struct Logger;
+
+impl Log for Logger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= Level::Warn
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        eprintln!("{}: {}", record.level(), record.args());
+        if record.target().starts_with("rfd") {
+            // A warning means it is trying another kind of dialog, so an earlier
+            // error no longer matters.
+            let error = (record.level() == Level::Error).then(|| record.args().to_string());
+            *LAST_ERROR.lock().unwrap() = error;
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn take_error() -> Option<String> {
+    LAST_ERROR.lock().unwrap().take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_only_dialog_errors() {
+        install_logger();
+        log::error!(target: "winit", "unrelated");
+        log::warn!(target: "rfd::backend", "using a fallback");
+        assert_eq!(take_error(), None);
+
+        log::error!(target: "rfd::backend", "no dialog");
+        assert_eq!(take_error().as_deref(), Some("no dialog"));
+        assert_eq!(take_error(), None);
+
+        log::error!(target: "rfd::backend", "first kind failed");
+        log::warn!(target: "rfd::backend", "using a fallback");
+        assert_eq!(take_error(), None);
+    }
+}

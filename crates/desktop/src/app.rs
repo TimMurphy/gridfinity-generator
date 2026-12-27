@@ -1,0 +1,261 @@
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use eframe::egui;
+use gridfinity::{BinUnits, GRID_PITCH, UNIT_HEIGHT};
+
+use crate::dialog;
+use crate::save::save_bin;
+
+/// The largest bin the app offers: the most whole units that fit in 1,000 mm
+/// each way. The library has no upper limit.
+const MAX_UNITS: BinUnits = BinUnits {
+    length: (1000.0 / GRID_PITCH) as u32,
+    width: (1000.0 / GRID_PITCH) as u32,
+    height: (1000.0 / UNIT_HEIGHT) as u32,
+};
+
+/// The outcome of a save, or `None` if the user cancelled.
+type SaveResult = Option<Result<PathBuf, String>>;
+
+pub struct App {
+    /// Whether the window has been asked to maximise since it became visible.
+    maximised: bool,
+    units: BinUnits,
+    /// Set while the save dialog is open or the file is being written.
+    saving: Option<Receiver<SaveResult>>,
+    last_save: SaveResult,
+    /// Locked while a file is being written.
+    writing: Arc<Mutex<()>>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            maximised: false,
+            units: BinUnits {
+                length: 1,
+                width: 1,
+                height: 3,
+            },
+            saving: None,
+            last_save: None,
+            writing: Arc::default(),
+        }
+    }
+}
+
+impl App {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        self.check_save();
+
+        ui.heading("Hollow bin");
+        ui.add_space(8.0);
+
+        let (min, max) = (BinUnits::MIN, MAX_UNITS);
+        ui.horizontal_wrapped(|ui| {
+            let units = &mut self.units;
+            units_box(ui, "Length", &mut units.length, min.length..=max.length);
+            ui.label("×");
+            units_box(ui, "Width", &mut units.width, min.width..=max.width);
+            ui.label("×");
+            units_box(ui, "Height", &mut units.height, min.height..=max.height);
+            ui.label("units");
+        });
+        let [length, width, height] = self.units.outside_size();
+        ui.label(format!("Size: {length} × {width} × {height} mm"));
+        ui.add_space(8.0);
+
+        let button = egui::Button::new("Save STL…");
+        if ui.add_enabled(self.saving.is_none(), button).clicked() {
+            self.start_save(ui.ctx().clone());
+        }
+
+        match &self.last_save {
+            Some(Ok(path)) => {
+                ui.label(format!("Saved {}", path.display()));
+            }
+            Some(Err(message)) => {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
+            None => {}
+        }
+    }
+
+    /// Asks where to save and writes the file on another thread, so the window
+    /// keeps responding while the dialog is open.
+    fn start_save(&mut self, ctx: egui::Context) {
+        let units = self.units;
+        let writing = Arc::clone(&self.writing);
+        let (sender, receiver) = channel();
+        self.saving = Some(receiver);
+        self.last_save = None;
+        thread::spawn(move || {
+            let result = match dialog::ask_where_to_save(&file_name(units)) {
+                Ok(Some(path)) => {
+                    let _writing = writing.lock();
+                    Some(save_bin(&path, units))
+                }
+                Ok(None) => None,
+                Err(message) => Some(Err(message)),
+            };
+            // Sending only fails if the app has closed.
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn check_save(&mut self) {
+        let Some(receiver) = &self.saving else { return };
+        self.last_save = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Some(Err("Saving stopped unexpectedly.".to_owned())),
+        };
+        self.saving = None;
+    }
+}
+
+/// A labelled box for typing a whole number of units.
+fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusive<u32>) {
+    let label = ui.label(name);
+    ui.add(egui::DragValue::new(value).range(range))
+        .labelled_by(label.id);
+}
+
+fn file_name(units: BinUnits) -> String {
+    let BinUnits {
+        length,
+        width,
+        height,
+    } = units;
+    format!("bin-{length}x{width}x{height}.stl")
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // eframe hides the window until the first frame is drawn, and some X11
+        // window managers ignore a hidden window's request to start maximised.
+        if !self.maximised {
+            self.maximised = true;
+            ui.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| self.show(ui));
+    }
+
+    /// Waits for a file that is being written, as closing ends its thread.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Keep the lock, so that no new write can start while the app closes.
+        std::mem::forget(self.writing.lock());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    fn harness(app: App) -> Harness<'static, App> {
+        Harness::new_ui_state(|ui, app: &mut App| app.show(ui), app)
+    }
+
+    /// Clicks a box, replaces its number and presses Enter.
+    fn type_units(harness: &mut Harness<'_, App>, name: &str, text: &str) {
+        let role = egui::accesskit::Role::SpinButton;
+        harness.get_by_role_and_label(role, name).click();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.event(egui::Event::Text(text.to_owned()));
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+    }
+
+    #[test]
+    fn typing_units_updates_the_size() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Size: 41.5 × 41.5 × 21 mm");
+
+        type_units(&mut harness, "Length", "3");
+        type_units(&mut harness, "Width", "2");
+        type_units(&mut harness, "Height", "4");
+
+        harness.get_by_label("Size: 125.5 × 83.5 × 28 mm");
+        assert_eq!(file_name(harness.state().units), "bin-3x2x4.stl");
+    }
+
+    #[test]
+    fn units_stay_within_the_limits() {
+        let mut harness = harness(App::default());
+        for name in ["Length", "Width", "Height"] {
+            type_units(&mut harness, name, "9999");
+        }
+        assert_eq!(harness.state().units, MAX_UNITS);
+        for name in ["Length", "Width", "Height"] {
+            type_units(&mut harness, name, "0");
+        }
+        assert_eq!(harness.state().units, BinUnits::MIN);
+    }
+
+    #[test]
+    fn every_control_fits_in_the_smallest_window() {
+        let harness = Harness::builder()
+            .with_size([304.0, 184.0])
+            .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        let role = egui::accesskit::Role::SpinButton;
+        for node in [
+            harness.get_by_role_and_label(role, "Length"),
+            harness.get_by_role_and_label(role, "Width"),
+            harness.get_by_role_and_label(role, "Height"),
+            harness.get_by_label("units"),
+            harness.get_by_label("Save STL…"),
+        ] {
+            let rect = node.rect();
+            assert!(rect.right() <= 304.0 && rect.bottom() <= 184.0, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn closing_waits_for_a_file_being_written() {
+        let mut app = App::default();
+        let writing = Arc::clone(&app.writing);
+        let (started, wait_for_start) = channel();
+        let writer = thread::spawn(move || {
+            let _writing = writing.lock();
+            started.send(()).unwrap();
+            thread::sleep(std::time::Duration::from_millis(100));
+            std::time::Instant::now()
+        });
+        wait_for_start.recv().unwrap();
+        eframe::App::on_exit(&mut app, None);
+        let closed = std::time::Instant::now();
+        assert!(closed >= writer.join().unwrap());
+    }
+
+    #[test]
+    fn the_largest_bin_fits_in_1000_mm() {
+        assert_eq!(MAX_UNITS.outside_size(), [965.5, 965.5, 994.0]);
+    }
+
+    #[test]
+    fn shows_the_save_result_and_allows_another_save() {
+        let (sender, receiver) = channel();
+        let app = App {
+            saving: Some(receiver),
+            ..App::default()
+        };
+        let mut harness = harness(app);
+        assert!(harness.state().saving.is_some());
+
+        sender.send(Some(Err("Disk full".to_owned()))).unwrap();
+        harness.run();
+        harness.get_by_label("Disk full");
+        assert!(harness.state().saving.is_none());
+    }
+}

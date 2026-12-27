@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use gridfinity::{
-    FOOT_HEIGHT, FOOT_SIZE, MIN_BIN_UNITS, Mesh, UNIT_HEIGHT, WALL_THICKNESS, foot, hollow_bin,
+    BinUnits, FOOT_HEIGHT, FOOT_SIZE, GRID_PITCH, Mesh, UNIT_HEIGHT, WALL_THICKNESS, foot,
+    hollow_bin,
 };
 
 type Vector = [f32; 3];
@@ -82,63 +83,107 @@ fn check_closed(mesh: &Mesh) {
     assert!(!is_watertight(&facets));
 }
 
-/// Inside walls are above the first unit, with a corner radius of 2.55 mm
-/// rather than the 3.75 mm of the outside.
-fn is_inside_wall(corners: &[Vector; 3]) -> bool {
-    corners.iter().all(|&[x, y, z]| {
-        let radius = (x.abs() - 17.0).max(0.0).hypot((y.abs() - 17.0).max(0.0));
-        z >= 7.0 && radius < 3.0
-    })
-}
-
 fn check_normals(mesh: &Mesh) {
-    for Facet { normal, corners } in export(mesh) {
+    let facets = export(mesh);
+    let solid = Solid::new(&facets);
+    for Facet { normal, corners } in &facets {
         let normal = normal.map(f64::from);
         assert!((dot(normal, normal) - 1.0).abs() < 1e-6);
 
         // The stored normal must agree with the order of the corners.
-        let cross = cross_product(corners);
+        let cross = cross_product(*corners);
         assert!(dot(normal, cross) > 0.999 * dot(cross, cross).sqrt());
 
-        // Flat faces point down underneath and up everywhere else. Outside walls
-        // point away from the Z axis and inside walls point towards it.
-        let centre: [f64; 3] =
-            std::array::from_fn(|i| corners.iter().map(|c| f64::from(c[i])).sum::<f64>() / 3.0);
-        if corners.iter().all(|c| c[2] == corners[0][2]) {
-            let up = if corners[0][2] == 0.0 { -1.0 } else { 1.0 };
-            assert_eq!(normal, [0.0, 0.0, up]);
-        } else {
-            let outwards = normal[0] * centre[0] + normal[1] * centre[1];
-            assert!(if is_inside_wall(&corners) {
-                outwards < 0.0
-            } else {
-                outwards > 0.0
+        // Just in front of the facet must be air, and just behind it solid.
+        let beside = |distance: f64| -> [f64; 3] {
+            std::array::from_fn(|i| {
+                let centre = corners.iter().map(|c| f64::from(c[i])).sum::<f64>() / 3.0;
+                centre + distance * normal[i]
+            })
+        };
+        assert!(!solid.contains(beside(0.001)), "{corners:?}");
+        assert!(solid.contains(beside(-0.001)), "{corners:?}");
+    }
+}
+
+struct Triangle {
+    corners: [[f64; 3]; 3],
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+/// Tells solid from air by counting how often a ray crosses the surface.
+struct Solid {
+    /// Triangles slanted so that the ray points straight up, which lets most of
+    /// them be ruled out by their extent in X and Y.
+    triangles: Vec<Triangle>,
+}
+
+impl Solid {
+    fn new(facets: &[Facet]) -> Self {
+        let triangles = facets.iter().map(|facet| {
+            let corners = facet.corners.map(|corner| slant(corner.map(f64::from)));
+            let [min, max] = [f64::min, f64::max]
+                .map(|pick| [0, 1].map(|i| corners.iter().map(|c| c[i]).reduce(pick).unwrap()));
+            Triangle { corners, min, max }
+        });
+        Self {
+            triangles: triangles.collect(),
+        }
+    }
+
+    fn contains(&self, point: [f64; 3]) -> bool {
+        let [x, y, z] = slant(point);
+        let crossings = self
+            .triangles
+            .iter()
+            .filter(|Triangle { corners, min, max }| {
+                if x < min[0] || x > max[0] || y < min[1] || y > max[1] {
+                    return false;
+                }
+                let [a, b, c] = corners;
+                // Twice the area of the triangle from an edge to the point.
+                let area =
+                    |p: &[f64; 3], q: &[f64; 3]| (p[0] - x) * (q[1] - y) - (p[1] - y) * (q[0] - x);
+                let areas = [area(b, c), area(c, a), area(a, b)];
+                let hits = areas.iter().all(|&s| s > 0.0) || areas.iter().all(|&s| s < 0.0);
+                let total: f64 = areas.iter().sum();
+                hits && (areas[0] * a[2] + areas[1] * b[2] + areas[2] * c[2]) / total > z
             });
-        }
+        crossings.count() % 2 == 1
     }
 }
 
-fn check_size(mesh: &Mesh, height: f32) {
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-    for corner in export(mesh).iter().flat_map(|facet| facet.corners) {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(corner[axis]);
-            max[axis] = max[axis].max(corner[axis]);
-        }
-    }
-
-    for (actual, expected) in min.into_iter().zip([-20.75, -20.75, 0.0]) {
-        assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
-    }
-    for (actual, expected) in max.into_iter().zip([20.75, 20.75, height]) {
-        assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
-    }
+/// An arbitrary slant, so that the ray does not run along any edges.
+fn slant([x, y, z]: [f64; 3]) -> [f64; 3] {
+    [x - 0.2470 * z, y - 0.1555 * z, z]
 }
 
-/// The overall size would not notice a wrong profile, but the volume does.
-fn check_volume(mesh: &Mesh, body_height: f64, cavity_depth: f64) {
-    let volume: f64 = export(mesh)
+fn check_size(mesh: &Mesh, expected: [f32; 3]) {
+    let [min, max] = extents(export(mesh).iter().flat_map(|facet| facet.corners));
+    let [x, y, z] = expected;
+    assert_close(min, [-x / 2.0, -y / 2.0, 0.0]);
+    assert_close(max, [x / 2.0, y / 2.0, z]);
+}
+
+fn extents(points: impl Iterator<Item = Vector>) -> [Vector; 2] {
+    let start = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+    points.fold(start, |[min, max], point| {
+        [
+            std::array::from_fn(|i| min[i].min(point[i])),
+            std::array::from_fn(|i| max[i].max(point[i])),
+        ]
+    })
+}
+
+fn assert_close(actual: Vector, expected: Vector) {
+    let close = (0..3).all(|i| (actual[i] - expected[i]).abs() < 1e-4);
+    assert!(close, "{actual:?} != {expected:?}");
+}
+
+/// Volume enclosed by the mesh.
+fn volume(mesh: &Mesh) -> f64 {
+    export(mesh)
         .iter()
         .map(|facet| {
             dot(
@@ -146,24 +191,48 @@ fn check_volume(mesh: &Mesh, body_height: f64, cavity_depth: f64) {
                 cross_product(facet.corners),
             ) / 6.0
         })
-        .sum();
+        .sum()
+}
 
+/// Volume of one foot with perfectly round corners.
+fn foot_volume() -> f64 {
     // Every section is a 34 mm square grown outwards by its corner radius r,
     // so its area is 34^2 + 4 * 34 * r + PI * r^2. Integrate that over height.
     let integral = |r: f64| 34.0 * 34.0 * r + 68.0 * r * r + PI * r.powi(3) / 3.0;
     let area = |r: f64| 34.0 * 34.0 + 136.0 * r + PI * r * r;
-    let foot = (integral(1.6) - integral(0.8)) + 1.8 * area(1.6) + (integral(3.75) - integral(1.6));
-    let expected = foot + body_height * area(3.75) - cavity_depth * area(2.55);
-
-    // The flat corner segments cut off a little volume.
-    assert!(volume < expected);
-    assert!(volume > 0.999 * expected, "{volume} is not near {expected}");
+    (integral(1.6) - integral(0.8)) + 1.8 * area(1.6) + (integral(3.75) - integral(1.6))
 }
+
+fn assert_volume(actual: f64, expected: f64) {
+    // The flat corner segments cut off a little volume.
+    assert!(actual < expected);
+    assert!(actual > 0.999 * expected, "{actual} is not near {expected}");
+}
+
+const fn bin(length: u32, width: u32, height: u32) -> BinUnits {
+    BinUnits {
+        length,
+        width,
+        height,
+    }
+}
+
+/// One square, a single row each way, and grids with feet that touch no wall.
+const BINS: [BinUnits; 6] = [
+    bin(1, 1, 2),
+    bin(1, 1, 3),
+    bin(3, 1, 2),
+    bin(1, 2, 3),
+    bin(2, 2, 2),
+    bin(4, 3, 3),
+];
 
 #[test]
 fn dimensions_match_the_spec() {
-    assert_eq!((FOOT_SIZE, FOOT_HEIGHT, UNIT_HEIGHT), (41.5, 4.75, 7.0));
-    assert_eq!((WALL_THICKNESS, MIN_BIN_UNITS), (1.2, 2));
+    assert_eq!((FOOT_SIZE, FOOT_HEIGHT), (41.5, 4.75));
+    assert_eq!((GRID_PITCH, UNIT_HEIGHT, WALL_THICKNESS), (42.0, 7.0, 1.2));
+    assert_eq!(BinUnits::MIN, bin(1, 1, 2));
+    assert_eq!(bin(3, 2, 4).outside_size(), [125.5, 83.5, 28.0]);
 }
 
 #[test]
@@ -178,57 +247,83 @@ fn foot_normals_face_outwards() {
 
 #[test]
 fn foot_has_the_right_overall_size() {
-    check_size(&foot(), 4.75);
+    check_size(&foot(), [41.5, 41.5, 4.75]);
 }
 
+/// The overall size would not notice a wrong profile, but the volume does.
 #[test]
 fn foot_has_the_right_volume() {
-    check_volume(&foot(), 0.0, 0.0);
+    assert_volume(volume(&foot()), foot_volume());
 }
 
 #[test]
-fn bin_is_closed() {
-    check_closed(&hollow_bin(2));
-    check_closed(&hollow_bin(3));
+fn bins_are_closed() {
+    for units in BINS {
+        check_closed(&hollow_bin(units));
+    }
 }
 
 #[test]
 fn bin_normals_face_outwards() {
-    check_normals(&hollow_bin(2));
-    check_normals(&hollow_bin(3));
+    for units in BINS {
+        check_normals(&hollow_bin(units));
+    }
 }
 
 #[test]
-fn bin_has_the_right_overall_size() {
-    check_size(&hollow_bin(2), 14.0);
-    check_size(&hollow_bin(3), 21.0);
+fn bins_have_the_right_overall_size() {
+    for units in BINS {
+        check_size(&hollow_bin(units), units.outside_size().map(|x| x as f32));
+    }
 }
 
 #[test]
-fn bin_has_the_right_volume() {
-    check_volume(&hollow_bin(2), 9.25, 7.0);
-    check_volume(&hollow_bin(3), 16.25, 14.0);
+fn bins_have_the_right_volume() {
+    for units in BINS {
+        // The straight part of each side is the outside less two 3.75 mm corners.
+        let [x, y, height] = units.outside_size();
+        let (x, y) = (x - 7.5, y - 7.5);
+        let area = |r: f64| x * y + 2.0 * (x + y) * r + PI * r * r;
+
+        let feet = f64::from(units.length * units.width) * foot_volume();
+        let body = (height - 4.75) * area(3.75);
+        let cavity = (height - 7.0) * area(2.55);
+        assert_volume(volume(&hollow_bin(units)), feet + body - cavity);
+    }
 }
 
 #[test]
-fn bin_has_the_right_inside_size() {
-    let facets = export(&hollow_bin(3));
-    let inside: Vec<_> = facets
+fn bins_have_a_foot_on_every_grid_square() {
+    let facets = export(&hollow_bin(bin(3, 2, 2)));
+    for x in [-42.0, 0.0, 42.0] {
+        for y in [-21.0, 21.0] {
+            let under_foot = facets
+                .iter()
+                .flat_map(|facet| facet.corners)
+                .filter(|c| c[2] == 0.0 && (c[0] - x).abs() < 21.0 && (c[1] - y).abs() < 21.0);
+            let [min, max] = extents(under_foot);
+            assert_close(min, [x - 17.8, y - 17.8, 0.0]);
+            assert_close(max, [x + 17.8, y + 17.8, 0.0]);
+        }
+    }
+}
+
+#[test]
+fn bins_have_the_right_inside_size() {
+    let facets = export(&hollow_bin(bin(2, 1, 3)));
+    // The only flat facets at 7 mm are the inside floor.
+    let floor = facets
         .iter()
-        .filter(|facet| is_inside_wall(&facet.corners))
-        .flat_map(|facet| facet.corners)
-        .collect();
-    let max = |axis: usize| inside.iter().map(|c| c[axis]).fold(f32::MIN, f32::max);
-    let floor = inside.iter().map(|c| c[2]).fold(f32::MAX, f32::min);
-
-    // 41.5 mm less a 1.2 mm wall on each side, halved.
-    assert!((max(0) - 19.55).abs() < 1e-5);
-    assert!((max(1) - 19.55).abs() < 1e-5);
-    assert_eq!((floor, max(2)), (7.0, 21.0));
+        .filter(|facet| facet.corners.iter().all(|corner| corner[2] == 7.0))
+        .flat_map(|facet| facet.corners);
+    let [min, max] = extents(floor);
+    // 83.5 x 41.5 mm less a 1.2 mm wall on each side, halved.
+    assert_close(min, [-40.55, -19.55, 7.0]);
+    assert_close(max, [40.55, 19.55, 7.0]);
 }
 
 #[test]
-#[should_panic(expected = "at least 2 units")]
-fn bin_must_have_space_inside() {
-    hollow_bin(1);
+#[should_panic(expected = "at least 1x1x2 units")]
+fn bins_must_have_space_inside() {
+    hollow_bin(bin(1, 1, 1));
 }
