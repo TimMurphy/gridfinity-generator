@@ -22,7 +22,7 @@ fn main() -> eframe::Result {
             .with_title("Gridfinity Generator")
             .with_maximized(true)
             .with_inner_size([800.0, 600.0])
-            .with_min_inner_size([320.0, 460.0]),
+            .with_min_inner_size([320.0, 484.0]),
         ..Default::default()
     };
     eframe::run_native(

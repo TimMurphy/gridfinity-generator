@@ -6,8 +6,9 @@ use std::f64::consts::PI;
 
 use common::*;
 use gridfinity::{
-    BASEPLATE_HEIGHT, BaseplateUnits, BinOptions, BinUnits, FOOT_HEIGHT, FOOT_SIZE, GRID_PITCH,
-    STACKING_LIP_HEIGHT, UNIT_HEIGHT, WALL_THICKNESS, baseplate, foot, hollow_bin,
+    BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, FOOT_HEIGHT,
+    FOOT_SIZE, GRID_PITCH, STACKING_LIP_HEIGHT, UNIT_HEIGHT, WALL_THICKNESS, baseplate, foot,
+    hollow_bin,
 };
 
 /// Volume of one foot with perfectly round corners.
@@ -35,6 +36,7 @@ const fn bin(length: u32, width: u32, height: u32) -> BinOptions {
         stacking_lip: false,
         label_tab: None,
         scoop: None,
+        magnet: None,
     }
 }
 
@@ -48,6 +50,7 @@ const fn bin_with_lip(length: u32, width: u32, height: u32) -> BinOptions {
         stacking_lip: true,
         label_tab: None,
         scoop: None,
+        magnet: None,
     }
 }
 
@@ -211,11 +214,14 @@ fn bins_must_have_space_inside() {
     hollow_bin(&bin(1, 1, 1));
 }
 
-const fn plate(length: u32, width: u32) -> BaseplateUnits {
-    BaseplateUnits { length, width }
+const fn plate(length: u32, width: u32) -> BaseplateOptions {
+    BaseplateOptions {
+        units: BaseplateUnits { length, width },
+        magnet: None,
+    }
 }
 
-const PLATES: [BaseplateUnits; 5] = [
+const PLATES: [BaseplateOptions; 5] = [
     plate(1, 1),
     plate(3, 1),
     plate(1, 2),
@@ -225,15 +231,15 @@ const PLATES: [BaseplateUnits; 5] = [
 
 #[test]
 fn baseplates_are_closed() {
-    for units in PLATES {
-        check_closed(&baseplate(units));
+    for options in PLATES {
+        check_closed(&baseplate(&options));
     }
 }
 
 #[test]
 fn baseplate_normals_face_outwards() {
-    for units in PLATES {
-        check_normals(&baseplate(units));
+    for options in PLATES {
+        check_normals(&baseplate(&options));
     }
 }
 
@@ -241,8 +247,11 @@ fn baseplate_normals_face_outwards() {
 fn baseplates_have_the_right_overall_size() {
     assert_eq!(BASEPLATE_HEIGHT, 5.0);
     assert_eq!(plate(3, 2).outside_size(), [126.0, 84.0, 5.0]);
-    for units in PLATES {
-        check_size(&baseplate(units), units.outside_size().map(|x| x as f32));
+    for options in PLATES {
+        check_size(
+            &baseplate(&options),
+            options.outside_size().map(|x| x as f32),
+        );
     }
 }
 
@@ -255,12 +264,12 @@ fn baseplates_have_the_right_volume() {
         + (integral(1.85) - integral(1.15))
         + 1.8 * area(1.85)
         + (integral(4.0) - integral(1.85));
-    for units in PLATES {
-        let [x, y, height] = units.outside_size();
+    for options in PLATES {
+        let [x, y, height] = options.outside_size();
         let outline = x * y - (4.0 - PI) * 4.0 * 4.0;
-        let sockets = f64::from(units.length * units.width) * socket;
+        let sockets = f64::from(options.units.length * options.units.width) * socket;
         let expected = outline * height - sockets;
-        let actual = volume(&baseplate(units));
+        let actual = volume(&baseplate(&options));
         assert!(
             (actual / expected - 1.0).abs() < 0.001,
             "{actual} is not near {expected}"
@@ -270,7 +279,7 @@ fn baseplates_have_the_right_volume() {
 
 #[test]
 fn bins_rest_on_the_slopes_of_a_baseplate() {
-    let (bin, plate) = (hollow_bin(&bin(1, 1, 2)), baseplate(plate(1, 1)));
+    let (bin, plate) = (hollow_bin(&bin(1, 1, 2)), baseplate(&plate(1, 1)));
     assert!(fits(&bin, &plate, 0.01));
     assert!(!fits(&bin, &plate, -0.01));
 }
@@ -279,7 +288,7 @@ fn bins_rest_on_the_slopes_of_a_baseplate() {
 /// two feet. That part of it is too thin for most printers to print.
 #[test]
 fn larger_bins_rest_on_the_ridges_of_a_baseplate() {
-    let (bin, plate) = (hollow_bin(&bin(2, 2, 2)), baseplate(plate(2, 2)));
+    let (bin, plate) = (hollow_bin(&bin(2, 2, 2)), baseplate(&plate(2, 2)));
     assert!(fits(&bin, &plate, 0.26));
     assert!(!fits(&bin, &plate, 0.24));
 }
@@ -287,7 +296,7 @@ fn larger_bins_rest_on_the_ridges_of_a_baseplate() {
 #[test]
 #[should_panic(expected = "at least 1x1 units")]
 fn baseplates_must_have_a_socket() {
-    baseplate(plate(0, 1));
+    baseplate(&plate(0, 1));
 }
 
 #[test]

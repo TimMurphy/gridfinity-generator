@@ -134,12 +134,14 @@ mod tests {
         stacking_lip: true,
         label_tab: None,
         scoop: None,
+        magnet: None,
     });
     const OTHER_BIN: Part = Part::Bin(BinOptions {
         units: BinUnits::MIN,
         stacking_lip: false,
         label_tab: None,
         scoop: None,
+        magnet: None,
     });
 
     #[test]

@@ -1,5 +1,6 @@
 use gridfinity::{
-    BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, hollow_bin, hollow_bin_parts,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Mesh, baseplate, hollow_bin,
+    hollow_bin_parts,
 };
 
 /// The longest text to put in a file name.
@@ -9,7 +10,7 @@ const LONGEST_NAME: usize = 40;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Bin(BinOptions),
-    Baseplate(BaseplateUnits),
+    Baseplate(BaseplateOptions),
 }
 
 /// The meshes to print in different colours.
@@ -39,7 +40,7 @@ impl Part {
     pub fn outside_size(&self) -> [f64; 3] {
         match self {
             Self::Bin(options) => options.outside_size(),
-            Self::Baseplate(units) => units.outside_size(),
+            Self::Baseplate(options) => options.outside_size(),
         }
     }
 
@@ -49,7 +50,7 @@ impl Part {
                 label_tab: None,
                 ..options.clone()
             }),
-            Self::Baseplate(units) => Self::Baseplate(*units),
+            Self::Baseplate(options) => Self::Baseplate(*options),
         }
     }
 
@@ -57,7 +58,7 @@ impl Part {
     pub fn mesh(&self) -> Mesh {
         match self {
             Self::Bin(options) => hollow_bin(options),
-            Self::Baseplate(units) => baseplate(*units),
+            Self::Baseplate(options) => baseplate(options),
         }
     }
 
@@ -100,7 +101,10 @@ impl Part {
                 } else {
                     ""
                 };
-                let mut stem = format!("bin-{length}x{width}x{height}{lip}{scoop}");
+                let mut stem = format!(
+                    "bin-{length}x{width}x{height}{lip}{scoop}{}",
+                    magnets(options.magnet)
+                );
                 if let Some(tab) = &options.label_tab {
                     let text = tab.text.as_ref().map(|text| for_file_name(&text.text));
                     let text = text.filter(|text| !text.is_empty());
@@ -109,11 +113,18 @@ impl Part {
                 }
                 stem
             }
-            Self::Baseplate(BaseplateUnits { length, width }) => {
-                format!("baseplate-{length}x{width}")
+            Self::Baseplate(options) => {
+                let BaseplateUnits { length, width } = options.units;
+                let magnets = magnets(options.magnet);
+                format!("baseplate-{length}x{width}{magnets}")
             }
         }
     }
+}
+
+/// What magnet holes add to a file name.
+fn magnets(magnet: Option<Magnet>) -> &'static str {
+    if magnet.is_some() { "-magnets" } else { "" }
 }
 
 /// The words of some text, joined by hyphens.

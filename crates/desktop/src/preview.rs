@@ -246,7 +246,7 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BaseplateUnits, BinOptions, BinUnits};
+    use gridfinity::{BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet};
 
     use super::*;
 
@@ -260,11 +260,15 @@ mod tests {
             stacking_lip: true,
             label_tab: None,
             scoop: None,
+            magnet: None,
         })
     }
 
-    fn baseplate(length: u32, width: u32) -> Part {
-        Part::Baseplate(BaseplateUnits { length, width })
+    fn baseplate(length: u32, width: u32, magnet: Option<Magnet>) -> Part {
+        Part::Baseplate(BaseplateOptions {
+            units: BaseplateUnits { length, width },
+            magnet,
+        })
     }
 
     /// Where a point lands in the picture: right, up and depth, from -1 to 1.
@@ -283,7 +287,8 @@ mod tests {
             bin([23, 1, 2]),
             bin([1, 1, 142]),
             bin([23, 23, 142]),
-            baseplate(23, 23),
+            baseplate(23, 23, None),
+            baseplate(23, 23, Some(Magnet::STANDARD)),
         ] {
             let [x, y, z] = part.outside_size().map(|v| v as f32);
             for (yaw, pitch) in [(0.6, 0.75), (0.0, 0.0), (0.8, 1.57), (2.5, -0.6)] {

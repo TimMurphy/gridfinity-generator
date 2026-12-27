@@ -26,6 +26,7 @@ fn plain([length, width, height]: [u32; 3], stacking_lip: bool) -> BinOptions {
         stacking_lip,
         label_tab: None,
         scoop: None,
+        magnet: None,
     }
 }
 

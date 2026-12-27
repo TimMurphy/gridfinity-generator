@@ -2,6 +2,7 @@ use crate::Mesh;
 use crate::foot::{FOOT_HEIGHT, FOOT_RADIUS, FOOT_SIZE, add_feet};
 use crate::grid::{Facing, GRID_PITCH, Grid};
 use crate::label_tab::{LabelTab, Relief, Side, TAB_EDGE, TAB_RECESS, Tab, TextFit};
+use crate::magnets::Magnet;
 use crate::scoop::{SMALLEST_SCOOP, Scoop, largest_scoop};
 use crate::stacking_lip::{EDGE, NARROWEST, STACKING_LIP_HEIGHT, stacking_lip};
 use crate::surface::Surface;
@@ -44,6 +45,8 @@ pub struct BinOptions {
     /// It is on the side opposite the label tab, or at the front if there is no
     /// tab. It is kept between [`SMALLEST_SCOOP`] and [`largest_scoop`].
     pub scoop: Option<f64>,
+    /// Adds four holes for magnets of this size to the bottom of every foot.
+    pub magnet: Option<Magnet>,
 }
 
 impl BinOptions {
@@ -169,7 +172,7 @@ fn build(options: &BinOptions, relief: Relief) -> Mesh {
 
     let mut surface = Surface::default();
     let grid = Grid::new(units.length, units.width);
-    add_feet(&mut surface, grid);
+    add_feet(&mut surface, grid, options.magnet);
     grid.fill_gaps(&mut surface, FOOT_HEIGHT, FOOT_RADIUS, Facing::Down);
 
     if let Some(tab) = tab(options) {

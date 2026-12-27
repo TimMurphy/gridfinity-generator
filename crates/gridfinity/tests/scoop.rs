@@ -17,6 +17,7 @@ fn bin([length, width, height]: [u32; 3], stacking_lip: bool, scoop: Option<f64>
         stacking_lip,
         label_tab: None,
         scoop,
+        magnet: None,
     }
 }
 
