@@ -23,12 +23,13 @@ There will not be a command-line version.
 - Opens maximised, keeping the title bar and close button.
 - Uses one high contrast theme, whatever the system theme is: white on black, with yellow text and outline for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
 - Makes hollow bins and baseplates, chosen with a pair of radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
-- Bins have a **Stacking lip** checkbox, which starts ticked, and a **Label tab** checkbox, which does not.
+- Bins have a **Stacking lip** checkbox, which starts ticked, and **Label tab** and **Scoop** checkboxes, which do not.
+- Ticking **Scoop** shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
 - Baseplates have no height box, as their height is fixed. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
 - Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip, and any label tab or raised text above it.
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
@@ -161,6 +162,22 @@ There are three positions. The top of the bin includes the stacking lip, if ther
 - Letters that overlap are joined. Outlines that touch at a single point are joined by a square 0.02 mm wide, as a solid cannot hang together by a point.
 - Underlines are at least a tenth of the height of capitals, as many fonts ask for lines too thin to print.
 
+### Scoop
+
+An optional curve from one inside wall down to the floor, for sliding small parts out.
+
+| Part of the scoop                                       | Size                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------- |
+| Shape                                                   | A quarter of a circle, along the whole side             |
+| Smallest radius                                         | 2 mm                                                    |
+| Largest radius                                          | 8.2 mm less than the height in units, but 20 mm at most |
+
+- It is on the side opposite the label tab, or at the front if there is no tab, so the two never meet.
+- With a stacking lip, the wall above the scoop is thicker, up to the lip, and comes out level with the lip's edge. Nothing can catch under the lip there.
+- With no lip, the curve runs straight into the wall.
+- The curve is made of 16 flat strips.
+- The sizes are our own choices.
+
 ### Baseplate
 
 An open frame with a socket for every grid square, and no floor, magnet holes or screw holes. A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
@@ -183,7 +200,7 @@ An open frame with a socket for every grid square, and no floor, magnet holes or
 - In 3MF files, text on a label is a separate part of that object, named `Text`, with its own colour. Raised text stands on the tab, and engraved text fills its holes level with the tab. To leave the holes empty, delete that part in the slicer.
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
-- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip.
 
 ## Quality
 
@@ -212,7 +229,7 @@ An open frame with a socket for every grid square, and no floor, magnet holes or
 - [x] Send to slicer
 - [x] Stacking lip
 - [x] Label tabs
-- [ ] Scoops
+- [x] Scoops
 - [ ] Magnet holes
 - [ ] Screws
 - [ ] Shadow boxes with photos

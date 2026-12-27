@@ -20,6 +20,7 @@ fn bin() -> Mesh {
         },
         stacking_lip: true,
         label_tab: None,
+        scoop: None,
     })
 }
 

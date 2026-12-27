@@ -95,7 +95,12 @@ impl Part {
                     height,
                 } = options.units;
                 let lip = if options.stacking_lip { "" } else { "-no-lip" };
-                let mut stem = format!("bin-{length}x{width}x{height}{lip}");
+                let scoop = if options.scoop.is_some() {
+                    "-scoop"
+                } else {
+                    ""
+                };
+                let mut stem = format!("bin-{length}x{width}x{height}{lip}{scoop}");
                 if let Some(tab) = &options.label_tab {
                     let text = tab.text.as_ref().map(|text| for_file_name(&text.text));
                     let text = text.filter(|text| !text.is_empty());

@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
-use gridfinity::{BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, UNIT_HEIGHT};
+use gridfinity::{
+    BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, SMALLEST_SCOOP, UNIT_HEIGHT, largest_scoop,
+};
 
 use crate::dialog;
 use crate::label::LabelForm;
@@ -39,6 +41,9 @@ pub struct App {
     units: BinUnits,
     /// Only bins use these.
     stacking_lip: bool,
+    scoop: bool,
+    /// As chosen, which can be more than this bin allows.
+    scoop_radius: f64,
     label: LabelForm,
     colours: Colours,
     preview: Preview,
@@ -61,6 +66,8 @@ impl Default for App {
                 height: 3,
             },
             stacking_lip: true,
+            scoop: false,
+            scoop_radius: 10.0,
             label: LabelForm::default(),
             colours: Colours::default(),
             preview: Preview::default(),
@@ -98,6 +105,11 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.stacking_lip, "Stacking lip");
                 ui.checkbox(&mut self.label.tab, "Label tab");
+                ui.checkbox(&mut self.scoop, "Scoop")
+                    .on_hover_text("A curve opposite the label tab, for sliding small parts out");
+                if self.scoop {
+                    self.scoop_box(ui);
+                }
             });
             if self.label.tab {
                 self.label
@@ -144,12 +156,36 @@ impl App {
         self.preview.show(ui, &part, self.colours);
     }
 
+    /// The chosen radius, or the most that fits in this bin.
+    fn scoop_radius(&self) -> f64 {
+        self.scoop_radius.min(largest_scoop(self.units))
+    }
+
+    fn scoop_box(&mut self, ui: &mut egui::Ui) {
+        let label = ui.label("Scoop radius");
+        let largest = largest_scoop(self.units);
+        let mut radius = self.scoop_radius();
+        let number = egui::DragValue::new(&mut radius)
+            .range(SMALLEST_SCOOP..=largest)
+            .speed(0.05)
+            .max_decimals(1)
+            .suffix(" mm");
+        let response = ui.add(number).labelled_by(label.id);
+        // Typing a height can pass through lower ones, which must not lose the
+        // choice.
+        if response.changed() {
+            self.scoop_radius = radius;
+        }
+        response.on_hover_text(format!("Up to {largest:.1} mm in this bin"));
+    }
+
     fn part(&self) -> Part {
         match self.kind {
             Kind::Bin => Part::Bin(BinOptions {
                 units: self.units,
                 stacking_lip: self.stacking_lip,
                 label_tab: self.label.label_tab(),
+                scoop: self.scoop.then_some(self.scoop_radius()),
             }),
             Kind::Baseplate => Part::Baseplate(BaseplateUnits {
                 length: self.units.length,
@@ -317,6 +353,29 @@ mod tests {
     }
 
     #[test]
+    fn a_scoop_can_be_as_large_as_the_bin_allows() {
+        let mut harness = harness(App::default());
+        assert!(harness.query_by_label("Scoop radius").is_none());
+        harness.get_by_label("Scoop").click();
+        harness.run();
+        let scoop = |harness: &Harness<'_, App>| match harness.state().part() {
+            Part::Bin(options) => options.scoop.unwrap(),
+            Part::Baseplate(_) => panic!("expected a bin"),
+        };
+        assert_eq!(scoop(&harness), 10.0);
+        type_units(&mut harness, "Scoop radius", "99");
+        assert!((scoop(&harness) - 12.8).abs() < 1e-9);
+        // A lower bin makes it smaller.
+        type_units(&mut harness, "Height", "2");
+        assert!((scoop(&harness) - 5.8).abs() < 1e-9);
+        assert_eq!(harness.state().part().file_stem(), "bin-1x1x2-scoop");
+        harness.get_by_label("Size: 41.5 × 41.5 × 17.55 mm");
+        // The choice comes back when there is space for it again.
+        type_units(&mut harness, "Height", "3");
+        assert!((scoop(&harness) - 12.8).abs() < 1e-9);
+    }
+
+    #[test]
     fn the_stacking_lip_is_optional() {
         let mut harness = harness(App::default());
         harness.get_by_label("Stacking lip").click();
@@ -479,6 +538,7 @@ mod tests {
             harness.get_by_label("units"),
             harness.get_by_label("Stacking lip"),
             harness.get_by_label("Label tab"),
+            harness.get_by_label("Scoop"),
             harness.get_by_label("Save STL…"),
             harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Send to slicer"),

@@ -34,6 +34,7 @@ const fn bin(length: u32, width: u32, height: u32) -> BinOptions {
         },
         stacking_lip: false,
         label_tab: None,
+        scoop: None,
     }
 }
 
@@ -46,6 +47,7 @@ const fn bin_with_lip(length: u32, width: u32, height: u32) -> BinOptions {
         },
         stacking_lip: true,
         label_tab: None,
+        scoop: None,
     }
 }
 

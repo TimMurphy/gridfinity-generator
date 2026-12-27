@@ -1,10 +1,8 @@
-use std::collections::HashSet;
-
 use crate::Mesh;
 use crate::flat::Flat;
-use crate::grid::Grid;
 use crate::surface::{Ring, Surface};
 use crate::text::{Column, Contour, Font, Line};
+use crate::walls::{Point, Walls, cut, pairs};
 
 /// How far a label tab sticks out from the inside of the wall.
 pub const TAB_DEPTH: f64 = 15.85;
@@ -51,7 +49,7 @@ impl Side {
 
     /// Turns a part so that this side is at the back. The turns are exact, so
     /// points still match after turning them back.
-    fn to_back(self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn to_back(self, [x, y]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Back => [x, y],
             Self::Front => [-x, -y],
@@ -60,7 +58,7 @@ impl Side {
         }
     }
 
-    fn turn_back(self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn turn_back(self, [x, y]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Back => [x, y],
             Self::Front => [-x, -y],
@@ -137,77 +135,61 @@ pub(crate) enum Relief {
     Joined,
 }
 
-type Point = [f64; 3];
-
-/// A bin with a tab, seen with the tab at the back.
+/// A tab on the walls of a bin.
 pub(crate) struct Tab<'a> {
     options: &'a LabelTab,
-    grid: Grid,
-    /// Heights and corner radii of the bin, up the outside and down the inside
-    /// to the floor.
-    profile: Vec<(f64, f64)>,
-    /// The place in the profile where the tab takes over from the wall.
-    start: usize,
-    /// The place in the profile of the top of the bin. If that is flat, it is
-    /// the inner edge.
-    highest: usize,
-    /// The outline at `start`, with extra points where the tab begins. The top
-    /// of the tab is the part behind those.
+    /// Turned so that the tab is at the back. They start where the tab takes
+    /// over from the wall.
+    pub walls: Walls,
+    /// The outline at the start of the walls, with extra points where the tab
+    /// begins. The top of the tab is the part behind those.
     top: Vec<[f64; 2]>,
     /// Y of the front edge of the tab.
-    front: f64,
+    pub front: f64,
     top_z: f64,
     /// How far the text stands out or goes in.
     text_depth: f64,
 }
 
 impl<'a> Tab<'a> {
-    /// `rim` is the height that `TAB_RECESS` is measured from. The profile starts
-    /// at the bottom of the outside wall and ends at the floor.
-    pub fn new(
-        options: &'a LabelTab,
-        grid: Grid,
-        rim: f64,
-        stacking_lip: bool,
-        mut profile: Vec<(f64, f64)>,
-    ) -> Self {
-        let top_of_bin = profile.iter().map(|p| p.0).fold(f64::MIN, f64::max);
-        let highest = profile.iter().rposition(|p| p.0 == top_of_bin);
-        let highest = highest.expect("a profile has points");
-        let (_, inside_radius) = profile[profile.len() - 1];
-        let (start, top_z) = match options.position {
+    /// `rim` is the height that `TAB_RECESS` is measured from.
+    pub fn new(options: &'a LabelTab, mut walls: Walls, rim: f64, stacking_lip: bool) -> Self {
+        let top_of_bin = walls.profile[walls.highest].0;
+        let top_z = match options.position {
             TabPosition::Recessed => {
                 let top_z = rim - TAB_RECESS;
-                let found = profile.iter().position(|p| (p.0 - top_z).abs() < 1e-9);
-                let start = found.unwrap_or_else(|| {
+                let found = walls.profile.iter();
+                let found = found.clone().position(|p| (p.0 - top_z).abs() < 1e-9);
+                walls.start = found.unwrap_or_else(|| {
                     // Without a lip, the inside is one upright wall.
-                    profile.insert(highest + 1, (top_z, inside_radius));
-                    highest + 1
+                    let place = walls.highest + 1;
+                    walls.profile.insert(place, (top_z, walls.inside_radius()));
+                    place
                 });
-                (start, top_z)
+                top_z
             }
-            TabPosition::TopAligned => (highest, top_of_bin),
-            // From the top of the outside wall.
-            TabPosition::BottomAligned => (1, top_of_bin + TAB_EDGE),
+            TabPosition::TopAligned => {
+                walls.start = walls.highest;
+                top_of_bin
+            }
+            TabPosition::BottomAligned => {
+                // From the top of the outside wall.
+                walls.start = 1;
+                top_of_bin + TAB_EDGE
+            }
         };
 
-        let outline = |radius| outline(options.side, grid, radius);
-        let back = outline(inside_radius)
-            .iter()
-            .map(|p| p[1])
-            .fold(f64::MIN, f64::max);
-        let front = back - TAB_DEPTH;
+        let front = walls.back() - TAB_DEPTH;
         let text_depth = options.text.as_ref().map_or(0.0, |text| {
             let deepest = deepest_text(options.position, text.style, stacking_lip);
             text.depth.clamp(SHALLOWEST_TEXT, deepest)
         });
+        let mut top = walls.outline(walls.profile[walls.start].1);
+        cut(&mut top, front);
         Self {
             options,
-            grid,
-            top: cut(&outline(profile[start].1), front),
-            profile,
-            start,
-            highest,
+            walls,
+            top,
             front,
             top_z,
             text_depth,
@@ -221,172 +203,60 @@ impl<'a> Tab<'a> {
         }
         let is_raised = self.style() == Some(TextStyle::Raised) && self.fit().size.is_some();
         let text = if is_raised { self.text_depth } else { 0.0 };
-        self.top_z - self.profile[self.highest].0 + text
+        self.top_z - self.walls.profile[self.walls.highest].0 + text
     }
 
     fn at(&self, point: [f64; 2], z: f64) -> Point {
-        let [x, y] = self.options.side.turn_back(point);
-        [x, y, z]
+        self.walls.at(point, z)
     }
 
-    /// Adds the bin from the bottom of the outside wall up, over the rim and down
-    /// to the floor, with the tab.
-    pub fn add(&self, surface: &mut Surface, relief: Relief) {
-        let rings: Vec<_> = self.profile[..self.start]
-            .iter()
-            .map(|&(z, radius)| self.grid.outer_ring(surface, z, radius))
-            .collect();
-        for pair in rings.windows(2) {
-            surface.join(&pair[0], &pair[1]);
-        }
-        let start_z = self.profile[self.start].0;
-        let start = surface.ring(self.top.iter().map(|&p| self.at(p, start_z)));
-        join_with_extra(surface, &rings[rings.len() - 1], &start, |i| {
-            self.top[i][1] == self.front
-        });
+    /// Below this, there is space under the tab. In front of the tab, it goes on
+    /// level so that edges are cut the same way on both sides.
+    pub fn under(&self, y: f64) -> f64 {
+        let slope = TAB_ANGLE_DEGREES.to_radians().tan();
+        self.top_z - TAB_EDGE - (y - self.front).max(0.0) * slope
+    }
 
-        // The rest of the bin, less what the tab covers. That leaves open edges
-        // round the front of the tab and round its underside.
-        let mut open = HashSet::new();
-        for triangle in self.uncovered() {
-            let corners = surface.ring(triangle.map(|[x, y, z]| self.at([x, y], z)));
-            surface.face(&corners);
-            for (i, next) in pairs(3) {
-                let (from, to) = (corners[i], corners[next]);
-                if from != to && !open.remove(&[to, from]) {
-                    open.insert([from, to]);
-                }
-            }
-        }
-        let on_start: HashSet<_> = start.iter().copied().collect();
-        open.retain(|edge| !edge.iter().all(|point| on_start.contains(point)));
-        // In a fixed order, so that the same bin always gives the same file.
-        let mut open: Vec<_> = open.into_iter().collect();
-        open.sort_unstable();
-
-        let seen = |surface: &Surface, id: u32| {
-            let [x, y, z] = surface.position(id);
-            let [x, y] = self.options.side.to_back([x, y]);
-            [x, y, z]
-        };
-        let is_front = |id: u32| seen(surface, id)[1] == self.front;
+    /// Adds the tab to walls that end at `open` edges round its front and its
+    /// underside. `start` is the ring that the walls start from.
+    pub fn add(&self, surface: &mut Surface, start: &[u32], open: Vec<[u32; 2]>, relief: Relief) {
+        let walls = &self.walls;
+        let is_front = |id: u32| walls.seen(surface, id)[1] == self.front;
         let (mut front, mut under): (Vec<_>, Vec<_>) = open
             .into_iter()
             .partition(|edge| edge.iter().all(|&id| is_front(id)));
 
         // The two ends of the front edge, at the bottom and at the top.
-        let ends = |mut ids: Vec<u32>| {
-            ids.sort_by(|&a, &b| seen(surface, a)[0].total_cmp(&seen(surface, b)[0]));
-            [ids[0], ids[ids.len() - 1]]
-        };
-        let bottom = ends(
-            under
-                .iter()
-                .flatten()
-                .copied()
-                .filter(|&id| is_front(id))
-                .collect(),
-        );
-        let start_ends = ends(start.iter().copied().filter(|&id| is_front(id)).collect());
+        let on_front = under.iter().flatten().copied().filter(|&id| is_front(id));
+        let bottom = walls.ends(surface, on_front);
+        let top_edge = start.iter().copied().filter(|&id| is_front(id));
+        let start_ends = walls.ends(surface, top_edge);
         under.push(bottom);
         front.push(bottom);
 
         // A tab above the rim carries the outside wall up with it.
-        let top = surface.ring(self.top.iter().map(|&p| self.at(p, self.top_z)));
-        if self.top_z > start_z {
-            for (i, next) in pairs(top.len()) {
-                if self.top[i][1] >= self.front && self.top[next][1] >= self.front {
-                    surface.face(&[start[i], start[next], top[next], top[i]]);
-                }
+        let is_behind = |id: u32| walls.seen(surface, id)[1] >= self.front;
+        let sides: Vec<_> = pairs(start.len())
+            .map(|(i, next)| [start[i], start[next]])
+            .filter(|side| side.iter().all(|&id| is_behind(id)))
+            .collect();
+        let raise = |surface: &mut Surface, id: u32| {
+            let [x, y, _] = surface.position(id);
+            surface.ring([[x, y, self.top_z]])[0]
+        };
+        if self.top_z > walls.profile[walls.start].0 {
+            for [from, to] in sides {
+                let above = [to, from].map(|id| raise(surface, id));
+                surface.face(&[from, to, above[0], above[1]]);
             }
         }
-        let top_ends = start_ends.map(|id| {
-            let place = start.iter().position(|&other| other == id);
-            top[place.expect("the ends are in the ring")]
-        });
+        let top_ends = start_ends.map(|id| raise(surface, id));
         front.push(top_ends);
         front.extend([0, 1].map(|i| [start_ends[i], top_ends[i]]));
 
-        self.fill(surface, &front, |[x, _, z]| [x, z], false);
-        self.fill(surface, &under, |[x, y, _]| [x, y], true);
+        walls.fill(surface, &front, |[x, _, z]| [x, z], false);
+        walls.fill(surface, &under, |[x, y, _]| [x, y], true);
         self.add_top(surface, relief);
-    }
-
-    /// Fills the flat area inside some edges, which `flatten` turns into a plane.
-    fn fill(
-        &self,
-        surface: &mut Surface,
-        edges: &[[u32; 2]],
-        flatten: impl Fn(Point) -> [f64; 2],
-        reverse: bool,
-    ) {
-        let mut ids: Vec<_> = edges.iter().flatten().copied().collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let points: Vec<_> = ids
-            .iter()
-            .map(|&id| {
-                let [x, y, z] = surface.position(id);
-                let [x, y] = self.options.side.to_back([x, y]);
-                flatten([x, y, z])
-            })
-            .collect();
-        let edges = edges.iter().filter(|[from, to]| from != to);
-        let edges: Vec<_> = edges
-            .map(|edge| edge.map(|id| ids.partition_point(|&other| other < id)))
-            .collect();
-        for mut corners in Flat::new(&points, &edges, &[]).outside {
-            if reverse {
-                corners.reverse();
-            }
-            surface.face(&corners.map(|i| ids[i]));
-        }
-    }
-
-    /// The surface from where the tab takes over down to the floor, without the
-    /// parts that the tab covers.
-    fn uncovered(&self) -> Vec<[Point; 3]> {
-        let outline = |radius| outline(self.options.side, self.grid, radius);
-        let slope = TAB_ANGLE_DEGREES.to_radians().tan();
-        // Below this, there is space under the tab. In front of the tab, it goes
-        // on level so that edges are cut the same way on both sides.
-        let under = |[_, y, _]: Point| self.top_z - TAB_EDGE - (y - self.front).max(0.0) * slope;
-
-        let mut kept = Vec::new();
-        let mut keep = |triangles: Vec<[Point; 3]>, over_rim: bool| {
-            let pieces = split(
-                triangles,
-                |point| point[1] - self.front,
-                |point| {
-                    point[1] = self.front;
-                },
-            );
-            let pieces = split(pieces, |point| point[2] - under(*point), |_| {});
-            kept.extend(pieces.into_iter().filter(|corners| {
-                let centre = [0, 1, 2].map(|i| corners.iter().map(|c| c[i]).sum::<f64>() / 3.0);
-                centre[1] < self.front || (!over_rim && centre[2] < under(centre))
-            }));
-        };
-
-        let points = |(z, radius): (f64, f64)| -> Vec<Point> {
-            outline(radius)
-                .into_iter()
-                .map(|[x, y]| [x, y, z])
-                .collect()
-        };
-        for i in self.start..self.profile.len() - 1 {
-            let [from, to] = [i, i + 1].map(|i| points(self.profile[i]));
-            let triangles = pairs(from.len()).flat_map(|(i, next)| {
-                [[from[i], from[next], to[next]], [from[i], to[next], to[i]]]
-            });
-            keep(triangles.collect(), i < self.highest);
-        }
-        let floor = self.profile[self.profile.len() - 1];
-        let edge = points(floor);
-        let triangles =
-            pairs(edge.len()).map(|(i, next)| [[0.0, 0.0, floor.0], edge[i], edge[next]]);
-        keep(triangles.collect(), false);
-        kept
     }
 
     /// Adds the top of the tab, with any text that belongs to it.
@@ -515,96 +385,5 @@ impl<'a> Tab<'a> {
             fit.size = Some(size);
         }
         (fit, contours)
-    }
-}
-
-fn pairs(count: usize) -> impl Iterator<Item = (usize, usize)> {
-    (0..count).map(move |i| (i, (i + 1) % count))
-}
-
-/// The outline of a bin, turned so that `side` is at the back.
-fn outline(side: Side, grid: Grid, radius: f64) -> Vec<[f64; 2]> {
-    let points = grid.outer_points(radius).into_iter();
-    points.map(|point| side.to_back(point)).collect()
-}
-
-/// Where the line between two points crosses a plane, given how far each is from
-/// it. The order of the points makes no difference, not even to the rounding.
-fn crossing<const N: usize>(a: ([f64; N], f64), b: ([f64; N], f64)) -> [f64; N] {
-    let ((a, from), (b, to)) = if a.0 < b.0 { (a, b) } else { (b, a) };
-    let t = from / (from - to);
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
-}
-
-/// Cuts triangles where they cross a plane, so that each piece is on one side.
-/// `distance` is from the plane, and `settle` tidies up points on the cut.
-fn split(
-    triangles: Vec<[Point; 3]>,
-    distance: impl Fn(&Point) -> f64,
-    settle: impl Fn(&mut Point),
-) -> Vec<[Point; 3]> {
-    let mut pieces = Vec::with_capacity(triangles.len());
-    for corners in triangles {
-        let distances = corners.map(|corner| {
-            let distance = distance(&corner);
-            // Points on the plane can be slightly off because of rounding.
-            if distance.abs() < 1e-9 { 0.0 } else { distance }
-        });
-        for sign in [1.0, -1.0] {
-            let mut piece = Vec::with_capacity(4);
-            for (i, next) in pairs(3) {
-                let (from, to) = (distances[i] * sign, distances[next] * sign);
-                if from >= 0.0 {
-                    piece.push(corners[i]);
-                }
-                if from * to < 0.0 {
-                    let mut point =
-                        crossing((corners[i], distances[i]), (corners[next], distances[next]));
-                    settle(&mut point);
-                    piece.push(point);
-                }
-            }
-            // A triangle that only touches the plane is all on the other side.
-            if distances.iter().any(|d| d * sign > 0.0) {
-                pieces.extend((2..piece.len()).map(|i| [piece[0], piece[i - 1], piece[i]]));
-            } else if sign > 0.0 && distances == [0.0; 3] {
-                pieces.push(corners);
-            }
-        }
-    }
-    pieces
-}
-
-/// Adds points where an outline crosses a line of constant Y.
-fn cut(outline: &[[f64; 2]], y: f64) -> Vec<[f64; 2]> {
-    let mut points = Vec::with_capacity(outline.len() + 2);
-    for (i, next) in pairs(outline.len()) {
-        let (from, to) = (outline[i], outline[next]);
-        points.push(from);
-        if (from[1] < y && y < to[1]) || (to[1] < y && y < from[1]) {
-            let [x, _] = crossing((from, from[1] - y), (to, to[1] - y));
-            points.push([x, y]);
-        }
-    }
-    points
-}
-
-/// Joins rings like [`Surface::join`], where `to` has extra points.
-fn join_with_extra(
-    surface: &mut Surface,
-    from: &[u32],
-    to: &[u32],
-    is_extra: impl Fn(usize) -> bool,
-) {
-    let starts: Vec<_> = (0..to.len()).filter(|&i| !is_extra(i)).collect();
-    assert_eq!(from.len(), starts.len(), "joined rings must match");
-    for (i, next) in pairs(from.len()) {
-        let mut face = vec![from[i], from[next], to[starts[next]]];
-        let mut at = starts[next];
-        while at != starts[i] {
-            at = (at + to.len() - 1) % to.len();
-            face.push(to[at]);
-        }
-        surface.face(&face);
     }
 }

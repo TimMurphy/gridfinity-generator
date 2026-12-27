@@ -9,11 +9,13 @@ mod grid;
 mod hollow_bin;
 mod label_tab;
 mod mesh;
+mod scoop;
 mod stacking_lip;
 mod stl;
 mod surface;
 mod text;
 mod three_mf;
+mod walls;
 
 pub use baseplate::{BASEPLATE_HEIGHT, BaseplateUnits, baseplate};
 pub use foot::{FOOT_HEIGHT, FOOT_SIZE, foot};
@@ -27,6 +29,7 @@ pub use label_tab::{
     TextFit, TextStyle, deepest_text,
 };
 pub use mesh::Mesh;
+pub use scoop::{SMALLEST_SCOOP, largest_scoop};
 pub use stacking_lip::STACKING_LIP_HEIGHT;
 pub use text::Font;
 pub use three_mf::{NamedMesh, write_3mf};

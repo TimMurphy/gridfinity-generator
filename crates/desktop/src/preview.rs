@@ -259,6 +259,7 @@ mod tests {
             },
             stacking_lip: true,
             label_tab: None,
+            scoop: None,
         })
     }
 
