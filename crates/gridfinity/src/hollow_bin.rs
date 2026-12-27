@@ -1,9 +1,11 @@
 use crate::Mesh;
 use crate::foot::{FOOT_HEIGHT, FOOT_RADIUS, FOOT_SIZE, add_feet};
 use crate::grid::{Facing, GRID_PITCH, Grid};
-use crate::label_tab::{LabelTab, Relief, TAB_EDGE, TAB_RECESS, Tab, TextFit};
+use crate::label_tab::{LabelTab, Relief, Side, TAB_EDGE, TAB_RECESS, Tab, TextFit};
+use crate::scoop::{SMALLEST_SCOOP, Scoop, largest_scoop};
 use crate::stacking_lip::{EDGE, NARROWEST, STACKING_LIP_HEIGHT, stacking_lip};
 use crate::surface::Surface;
+use crate::walls::Walls;
 
 /// Height of one Gridfinity height unit.
 pub const UNIT_HEIGHT: f64 = 7.0;
@@ -38,6 +40,10 @@ pub struct BinOptions {
     /// the height given by `units`.
     pub stacking_lip: bool,
     pub label_tab: Option<LabelTab>,
+    /// Radius of a curve from one wall to the floor, for sliding small parts out.
+    /// It is on the side opposite the label tab, or at the front if there is no
+    /// tab. It is kept between [`SMALLEST_SCOOP`] and [`largest_scoop`].
+    pub scoop: Option<f64>,
 }
 
 impl BinOptions {
@@ -118,7 +124,22 @@ fn tab(options: &BinOptions) -> Option<Tab<'_>> {
     let grid = Grid::new(units.length, units.width);
     let rim = f64::from(units.height) * UNIT_HEIGHT;
     let lip = options.stacking_lip;
-    Some(Tab::new(label_tab, grid, rim, lip, profile(options)))
+    let walls = Walls::new(label_tab.side, grid, profile(options));
+    Some(Tab::new(label_tab, walls, rim, lip))
+}
+
+/// The scoop, on the opposite side to the one that `walls` have at the back.
+fn scoop(options: &BinOptions, walls: &Walls) -> Option<Scoop> {
+    let largest = largest_scoop(options.units);
+    let radius = options.scoop?.clamp(SMALLEST_SCOOP, largest);
+    // Level with the edge of the lip, so that nothing catches under it.
+    let lip = if options.stacking_lip {
+        INSIDE_RADIUS - NARROWEST
+    } else {
+        0.0
+    };
+    let ceiling = f64::from(options.units.height) * UNIT_HEIGHT - EDGE;
+    Some(Scoop::new(lip - walls.back(), radius, ceiling, walls))
 }
 
 /// Heights and corner radii of a bin without a tab, from the bottom of the
@@ -152,12 +173,20 @@ fn build(options: &BinOptions, relief: Relief) -> Mesh {
     grid.fill_gaps(&mut surface, FOOT_HEIGHT, FOOT_RADIUS, Facing::Down);
 
     if let Some(tab) = tab(options) {
-        tab.add(&mut surface, relief);
+        let scoop = scoop(options, &tab.walls);
+        tab.walls
+            .add(&mut surface, Some(&tab), scoop.as_ref(), relief);
         return surface.into_mesh();
     }
-    let rings: Vec<_> = profile(options)
-        .into_iter()
-        .map(|(z, radius)| grid.outer_ring(&mut surface, z, radius))
+    let walls = Walls::new(Side::Back, grid, profile(options));
+    if let Some(scoop) = scoop(options, &walls) {
+        walls.add(&mut surface, None, Some(&scoop), relief);
+        return surface.into_mesh();
+    }
+    let rings: Vec<_> = walls
+        .profile
+        .iter()
+        .map(|&(z, radius)| grid.outer_ring(&mut surface, z, radius))
         .collect();
     for pair in rings.windows(2) {
         surface.join(&pair[0], &pair[1]);
