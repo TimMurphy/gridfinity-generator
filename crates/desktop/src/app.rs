@@ -8,6 +8,7 @@ use eframe::egui;
 use gridfinity::{BinUnits, GRID_PITCH, UNIT_HEIGHT};
 
 use crate::dialog;
+use crate::preview::Preview;
 use crate::save::save_bin;
 
 /// The largest bin the app offers: the most whole units that fit in 1,000 mm
@@ -25,6 +26,7 @@ pub struct App {
     /// Whether the window has been asked to maximise since it became visible.
     maximised: bool,
     units: BinUnits,
+    preview: Preview,
     /// Set while the save dialog is open or the file is being written.
     saving: Option<Receiver<SaveResult>>,
     last_save: SaveResult,
@@ -41,6 +43,7 @@ impl Default for App {
                 width: 1,
                 height: 3,
             },
+            preview: Preview::default(),
             saving: None,
             last_save: None,
             writing: Arc::default(),
@@ -69,10 +72,15 @@ impl App {
         ui.label(format!("Size: {length} × {width} × {height} mm"));
         ui.add_space(8.0);
 
-        let button = egui::Button::new("Save STL…");
-        if ui.add_enabled(self.saving.is_none(), button).clicked() {
-            self.start_save(ui.ctx().clone());
-        }
+        ui.horizontal_wrapped(|ui| {
+            let button = egui::Button::new("Save STL…");
+            if ui.add_enabled(self.saving.is_none(), button).clicked() {
+                self.start_save(ui.ctx().clone());
+            }
+            if ui.button("Reset view").clicked() {
+                self.preview.reset_view();
+            }
+        });
 
         match &self.last_save {
             Some(Ok(path)) => {
@@ -83,6 +91,9 @@ impl App {
             }
             None => {}
         }
+        ui.add_space(8.0);
+
+        self.preview.show(ui, self.units);
     }
 
     /// Asks where to save and writes the file on another thread, so the window
@@ -148,7 +159,10 @@ impl eframe::App for App {
     }
 
     /// Waits for a file that is being written, as closing ends its thread.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(gl) = gl {
+            self.preview.destroy(gl);
+        }
         // Keep the lock, so that no new write can start while the app closes.
         std::mem::forget(self.writing.lock());
     }
@@ -215,6 +229,7 @@ mod tests {
             harness.get_by_role_and_label(role, "Height"),
             harness.get_by_label("units"),
             harness.get_by_label("Save STL…"),
+            harness.get_by_label("Reset view"),
         ] {
             let rect = node.rect();
             assert!(rect.right() <= 304.0 && rect.bottom() <= 184.0, "{rect:?}");

@@ -2,6 +2,8 @@
 
 mod app;
 mod dialog;
+mod preview;
+mod renderer;
 mod save;
 mod theme;
 
@@ -13,8 +15,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gridfinity Generator")
             .with_maximized(true)
-            .with_inner_size([420.0, 240.0])
-            .with_min_inner_size([320.0, 200.0]),
+            .with_inner_size([800.0, 600.0])
+            .with_min_inner_size([320.0, 400.0]),
         ..Default::default()
     };
     eframe::run_native(
