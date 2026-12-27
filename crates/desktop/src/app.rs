@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
-use gridfinity::{BaseplateUnits, BinUnits, GRID_PITCH, UNIT_HEIGHT};
+use gridfinity::{BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, UNIT_HEIGHT};
 
 use crate::dialog;
 use crate::part::Part;
@@ -35,6 +35,8 @@ pub struct App {
     kind: Kind,
     /// Baseplates ignore the height, but it is kept for the next bin.
     units: BinUnits,
+    /// Only bins use this.
+    stacking_lip: bool,
     preview: Preview,
     /// Set while the save dialog is open or the file is being written.
     saving: Option<Receiver<SaveResult>>,
@@ -53,6 +55,7 @@ impl Default for App {
                 width: 1,
                 height: 3,
             },
+            stacking_lip: true,
             preview: Preview::default(),
             saving: None,
             last_save: None,
@@ -83,7 +86,12 @@ impl App {
             }
             ui.label("units");
         });
-        let [length, width, height] = self.part().outside_size();
+        if self.kind == Kind::Bin {
+            ui.checkbox(&mut self.stacking_lip, "Stacking lip");
+        }
+        // To the nearest hundredth, without zeros on the end.
+        let size = self.part().outside_size();
+        let [length, width, height] = size.map(|x| (x * 100.0).round() / 100.0);
         ui.label(format!("Size: {length} × {width} × {height} mm"));
         ui.add_space(8.0);
 
@@ -115,7 +123,10 @@ impl App {
 
     fn part(&self) -> Part {
         match self.kind {
-            Kind::Bin => Part::Bin(self.units),
+            Kind::Bin => Part::Bin(BinOptions {
+                units: self.units,
+                stacking_lip: self.stacking_lip,
+            }),
             Kind::Baseplate => Part::Baseplate(BaseplateUnits {
                 length: self.units.length,
                 width: self.units.width,
@@ -213,13 +224,13 @@ mod tests {
     #[test]
     fn typing_units_updates_the_size() {
         let mut harness = harness(App::default());
-        harness.get_by_label("Size: 41.5 × 41.5 × 21 mm");
+        harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
 
         type_units(&mut harness, "Length", "3");
         type_units(&mut harness, "Width", "2");
         type_units(&mut harness, "Height", "4");
 
-        harness.get_by_label("Size: 125.5 × 83.5 × 28 mm");
+        harness.get_by_label("Size: 125.5 × 83.5 × 31.55 mm");
         assert_eq!(harness.state().part().file_stem(), "bin-3x2x4");
     }
 
@@ -233,11 +244,21 @@ mod tests {
         harness.run();
         harness.get_by_label("Size: 126 × 84 × 5 mm");
         assert!(harness.query_by_label("Height").is_none());
+        assert!(harness.query_by_label("Stacking lip").is_none());
         assert_eq!(harness.state().part().file_stem(), "baseplate-3x2");
 
         harness.get_by_label("Hollow bin").click();
         harness.run();
-        harness.get_by_label("Size: 125.5 × 83.5 × 21 mm");
+        harness.get_by_label("Size: 125.5 × 83.5 × 24.55 mm");
+    }
+
+    #[test]
+    fn the_stacking_lip_is_optional() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Stacking lip").click();
+        harness.run();
+        harness.get_by_label("Size: 41.5 × 41.5 × 21 mm");
+        assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-no-lip");
     }
 
     #[test]
@@ -266,6 +287,7 @@ mod tests {
             harness.get_by_role_and_label(role, "Width"),
             harness.get_by_role_and_label(role, "Height"),
             harness.get_by_label("units"),
+            harness.get_by_label("Stacking lip"),
             harness.get_by_label("Save STL…"),
             harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Reset view"),
@@ -298,7 +320,9 @@ mod tests {
             units: MAX_UNITS,
             ..App::default()
         };
-        assert_eq!(app.part().outside_size(), [965.5, 965.5, 994.0]);
+        let [length, width, height] = app.part().outside_size();
+        assert_eq!((length, width), (965.5, 965.5));
+        assert!(height > 993.0 && height < 1000.0);
         app.kind = Kind::Baseplate;
         assert_eq!(app.part().outside_size(), [966.0, 966.0, 5.0]);
     }

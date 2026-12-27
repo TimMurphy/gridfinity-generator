@@ -23,10 +23,11 @@ There will not be a command-line version.
 - Opens maximised, keeping the title bar and close button.
 - Uses one high contrast theme, whatever the system theme is: white on black, with yellow for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
 - Makes hollow bins and baseplates, chosen with a pair of radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
+- Bins have a **Stacking lip** checkbox, which starts ticked.
 - Baseplates have no height box, as their height is fixed. Switching between a bin and a baseplate keeps the length and width.
-- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high). They are the app's limits, not the library's.
-- Shows the outside size of the part.
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`.
+- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). They are the app's limits, not the library's.
+- Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip end in `-no-lip`.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written.
@@ -41,7 +42,7 @@ There will not be a command-line version.
 - Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
 - Changing the part or its size fits it in view and keeps the angle.
 - Follows the high contrast theme: a light part on the black background, with each face shaded by its direction. Every visible face has a contrast of at least 3:1 with the background.
-- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 290,000 triangles, and a 23 × 23 baseplate about 430,000.
+- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000.
 - Edges are smoothed where the graphics driver supports it.
 - Zooming in works like a camera lens, so it never cuts the part open.
 - Drawn with OpenGL through egui, without adding a 3D engine. If it cannot be drawn, an error is shown in its place and saving still works.
@@ -54,9 +55,9 @@ All sizes are in millimetres, with Z pointing up. Parts are centred on the Z axi
 - **Grid pitch:** 42 mm.
 - **Clearance:** bins are 0.5 mm smaller than the grid, so a 1x1 bin is 41.5 mm wide and deep, and each extra grid square adds 42 mm. Baseplates fill the grid exactly.
 - **Outside corner radius:** 3.75 mm for bins and 4 mm for baseplates.
-- **Height unit:** 7 mm, including the foot.
+- **Height unit:** 7 mm, including the foot. A stacking lip goes on top of the height in units.
 
-The foot and baseplate dimensions match [gridfinity-rebuilt-openscad](https://github.com/kennetek/gridfinity-rebuilt-openscad), which takes them from the specification. They have not been checked with a test print.
+The foot, stacking lip and baseplate dimensions match [gridfinity-rebuilt-openscad](https://github.com/kennetek/gridfinity-rebuilt-openscad), which takes them from the specification. They have not been checked with a test print.
 
 ### Foot
 
@@ -71,7 +72,7 @@ A solid 1x1 foot. It is 35.6 mm wide at the bottom and 41.5 mm at the top.
 
 ### Hollow bin
 
-A bin with an open top and no stacking lip. Length runs along X and width along Y. There is a foot under every grid square, and the feet join at the top, 4.75 mm up. The rest of the first height unit is solid, with walls above it. There are no dividers, so the inside is one open space. The wall thickness and floor height are our own choices, not figures from the Gridfinity specification.
+A bin with an open top and an optional [stacking lip](#stacking-lip). Length runs along X and width along Y. There is a foot under every grid square, and the feet join at the top, 4.75 mm up. The rest of the first height unit is solid, with walls above it. There are no dividers, so the inside is one open space. The wall thickness and floor height are our own choices, not figures from the Gridfinity specification.
 
 | Part of the bin         | Size                    |
 | ----------------------- | ----------------------- |
@@ -79,7 +80,25 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 | Inside length or width  | 42 mm × units - 2.9 mm  |
 | Wall thickness          | 1.2 mm                  |
 | Inside floor            | 7 mm above the base     |
-| Height                  | 2 units (14 mm) or more |
+| Height without the lip  | 2 units (14 mm) or more |
+
+### Stacking lip
+
+A rim round the top of a bin that holds the feet of another bin. It runs round the outside only, with no ridges between grid squares, so it is meant for a bin of the same length and width. Smaller bins would not be held on every side.
+
+| Part of the lip, bottom to top    | Height                            |
+| --------------------------------- | --------------------------------- |
+| 45 degree slope out from the wall | 1.4 mm, inside the bin            |
+| Straight edge                     | 1.2 mm, inside the bin            |
+| 45 degree chamfer                 | 0.7 mm                            |
+| Straight wall                     | 1.8 mm                            |
+| 45 degree chamfer                 | 1.9 mm, before rounding the tip   |
+| Total above the bin               | 3.55 mm, or 4.4 mm to a sharp tip |
+
+- The tip is rounded with a radius of 0.6 mm, as published.
+- The slope under the lip is there so that it prints without support.
+- The lip reaches 2.6 mm in from the outside of the bin, so the opening is 42 mm × units - 5.7 mm, which is 2.8 mm narrower than the inside.
+- A stacked bin rests on the slopes of the lip. Its feet go 0.35 mm below the top of the height units, so each stacked bin adds 0.35 mm less than its height in units.
 
 ### Baseplate
 
@@ -100,7 +119,7 @@ An open frame with a socket for every grid square, and no floor, magnet holes or
 
 - STL files are binary, in millimetres.
 - 3MF files hold one object, in millimetres, with its corner at the origin. They are compressed, and slicers do not have to guess the units as they do with STL.
-- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin and a 3 × 2 baseplate, in both formats, as one closed part of the right size.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size.
 
 ## Quality
 
@@ -127,7 +146,7 @@ An open frame with a socket for every grid square, and no floor, magnet holes or
 ### Later
 
 - [ ] Send to slicer
-- [ ] Stacking lip
+- [x] Stacking lip
 - [ ] Dividers
 - [ ] Label tabs
 - [ ] Scoops

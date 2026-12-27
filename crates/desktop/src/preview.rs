@@ -243,15 +243,18 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BaseplateUnits, BinUnits};
+    use gridfinity::{BaseplateUnits, BinOptions, BinUnits};
 
     use super::*;
 
     fn bin([length, width, height]: [u32; 3]) -> Part {
-        Part::Bin(BinUnits {
-            length,
-            width,
-            height,
+        Part::Bin(BinOptions {
+            units: BinUnits {
+                length,
+                width,
+                height,
+            },
+            stacking_lip: true,
         })
     }
 
