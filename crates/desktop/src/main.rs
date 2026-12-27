@@ -2,6 +2,7 @@
 
 mod app;
 mod dialog;
+mod part;
 mod preview;
 mod renderer;
 mod save;
