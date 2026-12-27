@@ -109,8 +109,11 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 
 ### Later
 
+- [ ] Send to slicer
 - [ ] Stacking lip
 - [ ] Dividers
 - [ ] Label tabs
 - [ ] Scoops
 - [ ] Magnet holes
+- [ ] Screws
+- [ ] Shadow boxes with photos
