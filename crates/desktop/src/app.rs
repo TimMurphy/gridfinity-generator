@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
-use gridfinity::{BinUnits, GRID_PITCH, UNIT_HEIGHT};
+use gridfinity::{BaseplateUnits, BinUnits, GRID_PITCH, UNIT_HEIGHT};
 
 use crate::dialog;
+use crate::part::Part;
 use crate::preview::Preview;
-use crate::save::{Format, save_bin};
+use crate::save::{Format, save_part};
 
-/// The largest bin the app offers: the most whole units that fit in 1,000 mm
+/// The largest part the app offers: the most whole units that fit in 1,000 mm
 /// each way. The library has no upper limit.
 const MAX_UNITS: BinUnits = BinUnits {
     length: (1000.0 / GRID_PITCH) as u32,
@@ -19,12 +20,20 @@ const MAX_UNITS: BinUnits = BinUnits {
     height: (1000.0 / UNIT_HEIGHT) as u32,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Bin,
+    Baseplate,
+}
+
 /// The outcome of a save, or `None` if the user cancelled.
 type SaveResult = Option<Result<PathBuf, String>>;
 
 pub struct App {
     /// Whether the window has been asked to maximise since it became visible.
     maximised: bool,
+    kind: Kind,
+    /// Baseplates ignore the height, but it is kept for the next bin.
     units: BinUnits,
     preview: Preview,
     /// Set while the save dialog is open or the file is being written.
@@ -38,6 +47,7 @@ impl Default for App {
     fn default() -> Self {
         Self {
             maximised: false,
+            kind: Kind::Bin,
             units: BinUnits {
                 length: 1,
                 width: 1,
@@ -55,7 +65,10 @@ impl App {
     fn show(&mut self, ui: &mut egui::Ui) {
         self.check_save();
 
-        ui.heading("Hollow bin");
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(&mut self.kind, Kind::Bin, "Hollow bin");
+            ui.radio_value(&mut self.kind, Kind::Baseplate, "Baseplate");
+        });
         ui.add_space(8.0);
 
         let (min, max) = (BinUnits::MIN, MAX_UNITS);
@@ -64,11 +77,13 @@ impl App {
             units_box(ui, "Length", &mut units.length, min.length..=max.length);
             ui.label("×");
             units_box(ui, "Width", &mut units.width, min.width..=max.width);
-            ui.label("×");
-            units_box(ui, "Height", &mut units.height, min.height..=max.height);
+            if self.kind == Kind::Bin {
+                ui.label("×");
+                units_box(ui, "Height", &mut units.height, min.height..=max.height);
+            }
             ui.label("units");
         });
-        let [length, width, height] = self.units.outside_size();
+        let [length, width, height] = self.part().outside_size();
         ui.label(format!("Size: {length} × {width} × {height} mm"));
         ui.add_space(8.0);
 
@@ -95,22 +110,33 @@ impl App {
         }
         ui.add_space(8.0);
 
-        self.preview.show(ui, self.units);
+        self.preview.show(ui, self.part());
+    }
+
+    fn part(&self) -> Part {
+        match self.kind {
+            Kind::Bin => Part::Bin(self.units),
+            Kind::Baseplate => Part::Baseplate(BaseplateUnits {
+                length: self.units.length,
+                width: self.units.width,
+            }),
+        }
     }
 
     /// Asks where to save and writes the file on another thread, so the window
     /// keeps responding while the dialog is open.
     fn start_save(&mut self, ctx: egui::Context, format: Format) {
-        let units = self.units;
+        let part = self.part();
         let writing = Arc::clone(&self.writing);
         let (sender, receiver) = channel();
         self.saving = Some(receiver);
         self.last_save = None;
         thread::spawn(move || {
-            let result = match dialog::ask_where_to_save(&file_name(units, format), format) {
+            let file_name = format!("{}.{}", part.file_stem(), format.extension());
+            let result = match dialog::ask_where_to_save(&file_name, format) {
                 Ok(Some(path)) => {
                     let _writing = writing.lock();
-                    Some(save_bin(&path, units, format))
+                    Some(save_part(&path, part, format))
                 }
                 Ok(None) => None,
                 Err(message) => Some(Err(message)),
@@ -137,16 +163,6 @@ fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusi
     let label = ui.label(name);
     ui.add(egui::DragValue::new(value).range(range))
         .labelled_by(label.id);
-}
-
-fn file_name(units: BinUnits, format: Format) -> String {
-    let BinUnits {
-        length,
-        width,
-        height,
-    } = units;
-    let extension = format.extension();
-    format!("bin-{length}x{width}x{height}.{extension}")
 }
 
 impl eframe::App for App {
@@ -204,9 +220,24 @@ mod tests {
         type_units(&mut harness, "Height", "4");
 
         harness.get_by_label("Size: 125.5 × 83.5 × 28 mm");
-        let units = harness.state().units;
-        assert_eq!(file_name(units, Format::Stl), "bin-3x2x4.stl");
-        assert_eq!(file_name(units, Format::ThreeMf), "bin-3x2x4.3mf");
+        assert_eq!(harness.state().part().file_stem(), "bin-3x2x4");
+    }
+
+    #[test]
+    fn a_baseplate_keeps_the_length_and_width() {
+        let mut harness = harness(App::default());
+        type_units(&mut harness, "Length", "3");
+        type_units(&mut harness, "Width", "2");
+
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        harness.get_by_label("Size: 126 × 84 × 5 mm");
+        assert!(harness.query_by_label("Height").is_none());
+        assert_eq!(harness.state().part().file_stem(), "baseplate-3x2");
+
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        harness.get_by_label("Size: 125.5 × 83.5 × 21 mm");
     }
 
     #[test]
@@ -229,6 +260,8 @@ mod tests {
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
+            harness.get_by_label("Hollow bin"),
+            harness.get_by_label("Baseplate"),
             harness.get_by_role_and_label(role, "Length"),
             harness.get_by_role_and_label(role, "Width"),
             harness.get_by_role_and_label(role, "Height"),
@@ -260,8 +293,14 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_bin_fits_in_1000_mm() {
-        assert_eq!(MAX_UNITS.outside_size(), [965.5, 965.5, 994.0]);
+    fn the_largest_parts_fit_in_1000_mm() {
+        let mut app = App {
+            units: MAX_UNITS,
+            ..App::default()
+        };
+        assert_eq!(app.part().outside_size(), [965.5, 965.5, 994.0]);
+        app.kind = Kind::Baseplate;
+        assert_eq!(app.part().outside_size(), [966.0, 966.0, 5.0]);
     }
 
     #[test]

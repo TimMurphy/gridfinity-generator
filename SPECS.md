@@ -22,10 +22,11 @@ There will not be a command-line version.
 - Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
 - Opens maximised, keeping the title bar and close button.
 - Uses one high contrast theme, whatever the system theme is: white on black, with yellow for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
-- Makes hollow bins. It asks for length × width × height in units, using number boxes, and starts at 1 × 1 × 3.
-- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (965.5 mm and 994 mm). They are the app's limits, not the library's.
-- Shows the outside size of the bin.
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl`.
+- Makes hollow bins and baseplates, chosen with a pair of radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
+- Baseplates have no height box, as their height is fixed. Switching between a bin and a baseplate keeps the length and width.
+- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high). They are the app's limits, not the library's.
+- Shows the outside size of the part.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written.
@@ -35,27 +36,27 @@ There will not be a command-line version.
 
 - Fills the window below the controls.
 - Shows the same mesh that is saved, so what you see is what you print.
-- Updates as soon as the length, width or height changes.
-- Starts with the whole bin in view, seen from above and to one side, so that the inside is visible.
+- Updates as soon as the part or its size changes.
+- Starts with the whole part in view, seen from above and to one side, so that the inside is visible.
 - Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
-- Changing the size fits the new bin in view and keeps the angle.
-- Follows the high contrast theme: a light bin on the black background, with each face shaded by its direction. Every visible face has a contrast of at least 3:1 with the background.
-- Bins are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest bin, 23 × 23 × 142 units, which has about 290,000 triangles.
+- Changing the part or its size fits it in view and keeps the angle.
+- Follows the high contrast theme: a light part on the black background, with each face shaded by its direction. Every visible face has a contrast of at least 3:1 with the background.
+- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 290,000 triangles, and a 23 × 23 baseplate about 430,000.
 - Edges are smoothed where the graphics driver supports it.
-- Zooming in works like a camera lens, so it never cuts the bin open.
+- Zooming in works like a camera lens, so it never cuts the part open.
 - Drawn with OpenGL through egui, without adding a 3D engine. If it cannot be drawn, an error is shown in its place and saving still works.
-- Viewing only: it does not change the bin or the saved file.
+- Viewing only: it does not change the part or the saved file.
 
 ## Dimensions
 
 All sizes are in millimetres, with Z pointing up. Parts are centred on the Z axis and stand on `z = 0`.
 
 - **Grid pitch:** 42 mm.
-- **Clearance:** 0.5 mm, so a 1x1 part is 41.5 mm wide and deep, and each extra grid square adds 42 mm.
-- **Outside corner radius:** 3.75 mm.
+- **Clearance:** bins are 0.5 mm smaller than the grid, so a 1x1 bin is 41.5 mm wide and deep, and each extra grid square adds 42 mm. Baseplates fill the grid exactly.
+- **Outside corner radius:** 3.75 mm for bins and 4 mm for baseplates.
 - **Height unit:** 7 mm, including the foot.
 
-The foot dimensions match community sources. They have not been checked against the official specification or with a test print.
+The foot and baseplate dimensions match [gridfinity-rebuilt-openscad](https://github.com/kennetek/gridfinity-rebuilt-openscad), which takes them from the specification. They have not been checked with a test print.
 
 ### Foot
 
@@ -80,11 +81,26 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 | Inside floor            | 7 mm above the base     |
 | Height                  | 2 units (14 mm) or more |
 
+### Baseplate
+
+An open frame with a socket for every grid square, and no floor, magnet holes or screw holes. A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
+
+| Part of the socket, bottom to top | Height                            |
+| --------------------------------- | --------------------------------- |
+| Straight wall, for clearance      | 0.35 mm                           |
+| 45 degree chamfer                 | 0.7 mm                            |
+| Straight wall                     | 1.8 mm                            |
+| 45 degree chamfer                 | 2.15 mm                           |
+| Total                             | 5 mm                              |
+
+- The clearance keeps feet off the table, so that they rest on the upper slopes.
+- The ridge between two sockets is 0.25 mm taller than the space between two feet of a larger bin. The published dimensions have the same overlap. That part of the ridge is 0.5 mm wide or less, so it may not print fully, and a larger bin may sit up to 0.25 mm high.
+
 ## Export
 
 - STL files are binary, in millimetres.
 - 3MF files hold one object, in millimetres, with its corner at the origin. They are compressed, and slicers do not have to guess the units as they do with STL.
-- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin in both formats as one closed part of the right size.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin and a 3 × 2 baseplate, in both formats, as one closed part of the right size.
 
 ## Quality
 
@@ -106,7 +122,7 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 - [x] 3MF export
 - [x] Hollow 1x1 bins
 - [x] Bins larger than 1x1
-- [ ] Baseplates
+- [x] Baseplates
 
 ### Later
 

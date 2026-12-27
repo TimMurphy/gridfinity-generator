@@ -5,36 +5,36 @@ use std::thread;
 
 use eframe::egui_glow::CallbackFn;
 use eframe::{egui, glow};
-use gridfinity::{BinUnits, hollow_bin};
 
+use crate::part::Part;
 use crate::renderer::{Camera, Renderer, Target, Triangles};
 
-/// An interactive 3D view of a bin.
+/// An interactive 3D view of a part.
 #[derive(Default)]
 pub struct Preview {
     view: View,
-    /// The last size asked for.
-    wanted: Option<BinUnits>,
+    /// The last part asked for.
+    wanted: Option<Part>,
     shown: Option<Model>,
-    /// The bin being built on another thread, so that the window keeps
+    /// The part being built on another thread, so that the window keeps
     /// responding.
-    building: Option<(BinUnits, Receiver<Model>)>,
-    /// A bin that could not be built, so that it is not tried again.
-    failed: Option<BinUnits>,
+    building: Option<(Part, Receiver<Model>)>,
+    /// A part that could not be built, so that it is not tried again.
+    failed: Option<Part>,
     renderer: Arc<Mutex<Renderer>>,
     /// Size of the picture when last shown.
     size: egui::Vec2,
 }
 
 struct Model {
-    units: BinUnits,
+    part: Part,
     triangles: Arc<Triangles>,
 }
 
 impl Preview {
-    /// Fills the rest of `ui` with a view of the bin.
-    pub fn show(&mut self, ui: &mut egui::Ui, units: BinUnits) {
-        self.update_model(ui.ctx(), units);
+    /// Fills the rest of `ui` with a view of the part.
+    pub fn show(&mut self, ui: &mut egui::Ui, part: Part) {
+        self.update_model(ui.ctx(), part);
 
         // Not focusable, as it does nothing with the keyboard.
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::DRAG);
@@ -63,7 +63,7 @@ impl Preview {
         drop(renderer);
         let message = if let Some(error) = error {
             Some(format!("Could not show the 3D preview: {error}"))
-        } else if self.failed == Some(units) {
+        } else if self.failed == Some(part) {
             Some("Could not build the 3D preview.".to_owned())
         } else {
             None
@@ -75,7 +75,7 @@ impl Preview {
                 egui::Label::new(egui::RichText::new(message).color(colour)),
             );
         } else if let Some(model) = &self.shown {
-            let camera = self.view.camera(model.units, rect.aspect_ratio());
+            let camera = self.view.camera(model.part, rect.aspect_ratio());
             let triangles = Arc::clone(&model.triangles);
             let renderer = Arc::clone(&self.renderer);
             let ctx = ui.ctx().clone();
@@ -106,17 +106,17 @@ impl Preview {
         self.renderer.lock().unwrap().destroy(gl);
     }
 
-    /// Builds the wanted bin, one at a time. The last one stays on show until
+    /// Builds the wanted part, one at a time. The last one stays on show until
     /// the next is ready.
-    fn update_model(&mut self, ctx: &egui::Context, wanted: BinUnits) {
+    fn update_model(&mut self, ctx: &egui::Context, wanted: Part) {
         if self.wanted.replace(wanted) != Some(wanted) {
             self.view.zoom = 1.0;
         }
-        let is_wanted = |model: &Model| model.units == wanted;
-        if let Some((units, receiver)) = &self.building {
+        let is_wanted = |model: &Model| model.part == wanted;
+        if let Some((part, receiver)) = &self.building {
             match receiver.try_recv() {
                 Ok(model) => {
-                    // The size may have changed back while this was built.
+                    // The choice may have changed back while this was built.
                     if !self.shown.as_ref().is_some_and(is_wanted) {
                         self.shown = Some(model);
                     }
@@ -124,7 +124,7 @@ impl Preview {
                 }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.failed = Some(*units);
+                    self.failed = Some(*part);
                     self.building = None;
                 }
             }
@@ -137,14 +137,14 @@ impl Preview {
         self.building = Some((wanted, receiver));
         let ctx = ctx.clone();
         thread::spawn(move || {
-            // Repaints even if building the bin panics. The sender is dropped
+            // Repaints even if building the part panics. The sender is dropped
             // first, so that the window then sees that it has gone.
             let _repaint = RepaintOnDrop(ctx);
             let sender = sender;
-            let triangles = Arc::new(Triangles::new(&hollow_bin(wanted)));
+            let triangles = Arc::new(Triangles::new(&wanted.mesh()));
             // Sending only fails if the app has closed.
             let _ = sender.send(Model {
-                units: wanted,
+                part: wanted,
                 triangles,
             });
         });
@@ -159,14 +159,14 @@ impl Drop for RepaintOnDrop {
     }
 }
 
-/// The angle and distance that the bin is seen from.
+/// The angle and distance that the part is seen from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct View {
     /// Turn around the Z axis, in radians.
     yaw: f32,
     /// Height of the viewer, from level at 0 to straight above at 90 degrees.
     pitch: f32,
-    /// 1 fits the whole bin in view at any angle.
+    /// 1 fits the whole part in view at any angle.
     zoom: f32,
 }
 
@@ -184,7 +184,7 @@ impl View {
     /// Half the vertical field of view, in radians.
     const HALF_ANGLE: f32 = 0.26;
 
-    /// Turns the bin so that it follows the pointer.
+    /// Turns the part so that it follows the pointer.
     fn rotate(&mut self, drag: egui::Vec2) {
         const RADIANS_PER_POINT: f32 = 0.01;
         self.yaw += drag.x * RADIANS_PER_POINT;
@@ -199,16 +199,16 @@ impl View {
     }
 
     /// `aspect` is the width of the picture divided by its height.
-    fn camera(self, units: BinUnits, aspect: f32) -> Camera {
-        let size = units.outside_size().map(|x| x as f32);
-        // A sphere round the bin fits, so the bin does too however it is turned.
+    fn camera(self, part: Part, aspect: f32) -> Camera {
+        let size = part.outside_size().map(|x| x as f32);
+        // A sphere round the part fits, so the part does too however it is turned.
         let radius = size.iter().map(|x| x * x).sum::<f32>().sqrt() / 2.0;
         let tangent = Self::HALF_ANGLE.tan();
         let narrowest = (tangent * aspect.min(1.0)).atan();
         let distance = radius / narrowest.sin();
         let near = distance - radius;
         let far = distance + radius;
-        // Zoom like a camera lens. Moving closer would end up inside the bin.
+        // Zoom like a camera lens. Moving closer would end up inside the part.
         let tangent = tangent / self.zoom;
 
         // Rows of the rotation: right, up and towards the viewer.
@@ -218,7 +218,7 @@ impl View {
         let up = [yaw_sin * pitch_sin, yaw_cos * pitch_sin, pitch_cos];
         let towards = [-yaw_sin * pitch_cos, -yaw_cos * pitch_cos, pitch_sin];
 
-        // Each row of the transform is a direction and an offset. The bin turns
+        // Each row of the transform is a direction and an offset. The part turns
         // around its middle, which is half its height above z = 0.
         let middle = size[2] / 2.0;
         let row = |direction: [f32; 3], scale: f32, offset: f32| {
@@ -243,16 +243,20 @@ impl View {
 
 #[cfg(test)]
 mod tests {
+    use gridfinity::{BaseplateUnits, BinUnits};
+
     use super::*;
 
-    const BINS: [[u32; 3]; 4] = [[1, 1, 3], [23, 1, 2], [1, 1, 142], [23, 23, 142]];
-
-    fn units([length, width, height]: [u32; 3]) -> BinUnits {
-        BinUnits {
+    fn bin([length, width, height]: [u32; 3]) -> Part {
+        Part::Bin(BinUnits {
             length,
             width,
             height,
-        }
+        })
+    }
+
+    fn baseplate(length: u32, width: u32) -> Part {
+        Part::Baseplate(BaseplateUnits { length, width })
     }
 
     /// Where a point lands in the picture: right, up and depth, from -1 to 1.
@@ -265,10 +269,15 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_bin_fits_at_any_angle() {
-        for bin in BINS {
-            let units = units(bin);
-            let [x, y, z] = units.outside_size().map(|v| v as f32);
+    fn the_whole_part_fits_at_any_angle() {
+        for part in [
+            bin([1, 1, 3]),
+            bin([23, 1, 2]),
+            bin([1, 1, 142]),
+            bin([23, 23, 142]),
+            baseplate(23, 23),
+        ] {
+            let [x, y, z] = part.outside_size().map(|v| v as f32);
             for (yaw, pitch) in [(0.6, 0.75), (0.0, 0.0), (0.8, 1.57), (2.5, -0.6)] {
                 let view = View {
                     yaw,
@@ -276,14 +285,14 @@ mod tests {
                     zoom: 1.0,
                 };
                 for aspect in [0.3, 1.0, 4.0] {
-                    let camera = view.camera(units, aspect);
+                    let camera = view.camera(part, aspect);
                     for corner in 0..8 {
                         let side = |bit: u32| if corner & bit == 0 { -0.5 } else { 0.5 };
                         let point = [x * side(1), y * side(2), z * (side(4) + 0.5)];
                         let projected = project(&camera, point);
                         assert!(
                             projected.iter().all(|v| v.abs() <= 1.001),
-                            "{bin:?} {view:?} {aspect}: {projected:?}"
+                            "{part:?} {view:?} {aspect}: {projected:?}"
                         );
                     }
                 }
@@ -299,7 +308,7 @@ mod tests {
                 pitch: 0.0,
                 zoom,
             };
-            let camera = view.camera(units([1, 1, 3]), 1.0);
+            let camera = view.camera(bin([1, 1, 3]), 1.0);
             // The nearest and furthest walls, seen straight on.
             for y in [-20.75, 20.75] {
                 let [_, _, depth] = project(&camera, [0.0, y, 10.5]);
@@ -310,7 +319,7 @@ mod tests {
 
     #[test]
     fn starts_above_the_bin_with_the_right_way_up() {
-        let camera = View::default().camera(units([1, 1, 3]), 1.0);
+        let camera = View::default().camera(bin([1, 1, 3]), 1.0);
         let [_, base, base_depth] = project(&camera, [0.0, 0.0, 0.0]);
         let [_, top, top_depth] = project(&camera, [0.0, 0.0, 21.0]);
         assert!(top > base);
@@ -325,7 +334,7 @@ mod tests {
             pitch: 0.0,
             zoom: 1.0,
         };
-        let front = |view: View| project(&view.camera(units([1, 1, 3]), 1.0), [0.0, -20.75, 10.5]);
+        let front = |view: View| project(&view.camera(bin([1, 1, 3]), 1.0), [0.0, -20.75, 10.5]);
 
         let mut view = level;
         view.rotate(egui::vec2(20.0, 0.0));
@@ -356,7 +365,7 @@ mod tests {
         let build = |preview: &mut Preview, wanted| {
             for _ in 0..1000 {
                 preview.update_model(&ctx, wanted);
-                if preview.shown.as_ref().is_some_and(|m| m.units == wanted) {
+                if preview.shown.as_ref().is_some_and(|m| m.part == wanted) {
                     return;
                 }
                 thread::sleep(std::time::Duration::from_millis(5));
@@ -364,12 +373,12 @@ mod tests {
             panic!("the preview was not built");
         };
 
-        build(&mut preview, units([1, 1, 3]));
+        build(&mut preview, bin([1, 1, 3]));
         preview.view.rotate(egui::vec2(30.0, 10.0));
         preview.view.zoom_by(2.0);
         let before = preview.view;
 
-        build(&mut preview, units([2, 1, 3]));
+        build(&mut preview, bin([2, 1, 3]));
         assert_eq!(
             preview.view,
             View {
@@ -385,22 +394,22 @@ mod tests {
     #[test]
     fn a_bin_that_is_no_longer_wanted_does_not_replace_the_right_one() {
         let ctx = egui::Context::default();
-        let model = |bin| Model {
-            units: units(bin),
-            triangles: Arc::new(Triangles::new(&hollow_bin(units(bin)))),
+        let model = |part: Part| Model {
+            part,
+            triangles: Arc::new(Triangles::new(&part.mesh())),
         };
         let (sender, receiver) = channel();
         let mut preview = Preview {
-            wanted: Some(units([1, 1, 3])),
-            shown: Some(model([1, 1, 3])),
-            building: Some((units([2, 1, 3]), receiver)),
+            wanted: Some(bin([1, 1, 3])),
+            shown: Some(model(bin([1, 1, 3]))),
+            building: Some((bin([2, 1, 3]), receiver)),
             ..Preview::default()
         };
         preview.view.zoom_by(2.0);
-        sender.send(model([2, 1, 3])).unwrap();
+        sender.send(model(bin([2, 1, 3]))).unwrap();
 
-        preview.update_model(&ctx, units([1, 1, 3]));
-        assert_eq!(preview.shown.unwrap().units, units([1, 1, 3]));
+        preview.update_model(&ctx, bin([1, 1, 3]));
+        assert_eq!(preview.shown.unwrap().part, bin([1, 1, 3]));
         assert!(preview.building.is_none());
         assert_eq!(preview.view.zoom, 2.0);
     }

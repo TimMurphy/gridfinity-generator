@@ -55,7 +55,7 @@ fn normal([a, b, c]: [[f64; 3]; 3]) -> [f64; 3] {
 pub struct Camera {
     /// From millimetres to OpenGL clip space.
     pub transform: [f32; 16],
-    /// From the bin's directions to the viewer's.
+    /// From the part's directions to the viewer's.
     pub rotation: [f32; 9],
 }
 
@@ -93,7 +93,7 @@ struct Canvas {
 }
 
 impl Renderer {
-    /// Draws the bin over `target`, within the current scissor rectangle.
+    /// Draws the part over `target`, within the current scissor rectangle.
     pub fn paint(
         &mut self,
         gl: &glow::Context,

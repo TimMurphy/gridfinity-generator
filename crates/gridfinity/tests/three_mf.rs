@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
-use gridfinity::{BinUnits, Mesh, foot, hollow_bin};
+use gridfinity::{BaseplateUnits, BinUnits, Mesh, baseplate, foot, hollow_bin};
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
 
@@ -14,6 +14,13 @@ fn bin() -> Mesh {
         length: 3,
         width: 2,
         height: 3,
+    })
+}
+
+fn plate() -> Mesh {
+    baseplate(BaseplateUnits {
+        length: 3,
+        width: 2,
     })
 }
 
@@ -60,7 +67,7 @@ fn describes_its_parts() {
 
 #[test]
 fn has_the_same_mesh_in_millimetres() {
-    for mesh in [foot(), bin()] {
+    for mesh in [foot(), bin(), plate()] {
         let xml = read_part(&mut export(&mesh), "3D/3dmodel.model");
         let document = Document::parse(&xml).unwrap();
         assert_eq!(
@@ -87,7 +94,7 @@ fn has_the_same_mesh_in_millimetres() {
 /// same place would leave a gap.
 #[test]
 fn is_closed_by_vertex_number() {
-    for mesh in [foot(), bin()] {
+    for mesh in [foot(), bin(), plate()] {
         let edges: Vec<_> = mesh
             .triangles
             .iter()
