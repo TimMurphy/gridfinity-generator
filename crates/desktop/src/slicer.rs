@@ -174,14 +174,17 @@ fn cache_folder() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::BaseplateUnits;
+    use gridfinity::{BaseplateOptions, BaseplateUnits};
 
     use super::*;
     use crate::temp_dir::TempDir;
 
-    const PLATE: Part = Part::Baseplate(BaseplateUnits {
-        length: 2,
-        width: 1,
+    const PLATE: Part = Part::Baseplate(BaseplateOptions {
+        units: BaseplateUnits {
+            length: 2,
+            width: 1,
+        },
+        magnet: None,
     });
 
     #[test]

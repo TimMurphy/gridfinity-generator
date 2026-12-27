@@ -14,6 +14,7 @@ fn main() -> io::Result<()> {
         stacking_lip: true,
         label_tab: None,
         scoop: None,
+        magnet: None,
     };
     gridfinity::hollow_bin(&options).write_stl(BufWriter::new(File::create(path)?))?;
     println!("Wrote {path}");

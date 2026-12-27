@@ -5,7 +5,8 @@ use std::thread;
 
 use eframe::egui;
 use gridfinity::{
-    BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, SMALLEST_SCOOP, UNIT_HEIGHT, largest_scoop,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, Magnet, SMALLEST_SCOOP,
+    UNIT_HEIGHT, largest_scoop,
 };
 
 use crate::dialog;
@@ -39,6 +40,9 @@ pub struct App {
     kind: Kind,
     /// Baseplates ignore the height, but it is kept for the next bin.
     units: BinUnits,
+    /// Bins and baseplates share this, so that they match.
+    magnet_holes: bool,
+    magnet: Magnet,
     /// Only bins use these.
     stacking_lip: bool,
     scoop: bool,
@@ -65,6 +69,8 @@ impl Default for App {
                 width: 1,
                 height: 3,
             },
+            magnet_holes: false,
+            magnet: Magnet::STANDARD,
             stacking_lip: true,
             scoop: false,
             scoop_radius: 10.0,
@@ -101,8 +107,8 @@ impl App {
             }
             ui.label("units");
         });
-        if self.kind == Kind::Bin {
-            ui.horizontal_wrapped(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if self.kind == Kind::Bin {
                 ui.checkbox(&mut self.stacking_lip, "Stacking lip");
                 ui.checkbox(&mut self.label.tab, "Label tab");
                 ui.checkbox(&mut self.scoop, "Scoop")
@@ -110,11 +116,18 @@ impl App {
                 if self.scoop {
                     self.scoop_box(ui);
                 }
-            });
-            if self.label.tab {
-                self.label
-                    .show(ui, &mut self.colours.text, self.stacking_lip);
             }
+            ui.checkbox(&mut self.magnet_holes, "Magnet holes")
+                .on_hover_text(
+                    "Four in each grid square, in the bottom of a bin or the sockets of a baseplate",
+                );
+            if self.magnet_holes {
+                self.magnet_boxes(ui);
+            }
+        });
+        if self.kind == Kind::Bin && self.label.tab {
+            self.label
+                .show(ui, &mut self.colours.text, self.stacking_lip);
         }
         let part = self.part();
         if let Part::Bin(options) = &part {
@@ -179,6 +192,28 @@ impl App {
         response.on_hover_text(format!("Up to {largest:.1} mm in this bin"));
     }
 
+    fn magnet_boxes(&mut self, ui: &mut egui::Ui) {
+        let magnet = &mut self.magnet;
+        for (name, value, range) in [
+            ("Magnet diameter", &mut magnet.diameter, Magnet::DIAMETERS),
+            (
+                "Magnet thickness",
+                &mut magnet.thickness,
+                Magnet::THICKNESSES,
+            ),
+        ] {
+            let label = ui.label(name);
+            let number = egui::DragValue::new(value)
+                .range(range)
+                .speed(0.05)
+                .max_decimals(2)
+                .suffix(" mm");
+            ui.add(number)
+                .labelled_by(label.id)
+                .on_hover_text("The size of the magnet itself. The hole is made a little larger.");
+        }
+    }
+
     fn part(&self) -> Part {
         match self.kind {
             Kind::Bin => Part::Bin(BinOptions {
@@ -186,10 +221,14 @@ impl App {
                 stacking_lip: self.stacking_lip,
                 label_tab: self.label.label_tab(),
                 scoop: self.scoop.then_some(self.scoop_radius()),
+                magnet: self.magnet_holes.then_some(self.magnet),
             }),
-            Kind::Baseplate => Part::Baseplate(BaseplateUnits {
-                length: self.units.length,
-                width: self.units.width,
+            Kind::Baseplate => Part::Baseplate(BaseplateOptions {
+                units: BaseplateUnits {
+                    length: self.units.length,
+                    width: self.units.width,
+                },
+                magnet: self.magnet_holes.then_some(self.magnet),
             }),
         }
     }
@@ -384,6 +423,38 @@ mod tests {
         assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-no-lip");
     }
 
+    #[test]
+    fn bins_and_baseplates_share_the_magnet_holes() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Magnet holes").click();
+        harness.run();
+        harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
+        assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-magnets");
+
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        harness.get_by_label("Size: 42 × 42 × 8.4 mm");
+        assert_eq!(harness.state().part().file_stem(), "baseplate-1x1-magnets");
+        // The floor is as thick as the magnets need.
+        type_units(&mut harness, "Magnet diameter", "8");
+        type_units(&mut harness, "Magnet thickness", "3");
+        harness.get_by_label("Size: 42 × 42 × 9.4 mm");
+        type_units(&mut harness, "Magnet diameter", "99");
+        let Part::Baseplate(options) = harness.state().part() else {
+            panic!("expected a baseplate");
+        };
+        let magnet = Magnet {
+            diameter: 8.0,
+            thickness: 3.0,
+        };
+        assert_eq!(options.magnet, Some(magnet));
+
+        harness.get_by_label("Magnet holes").click();
+        harness.run();
+        harness.get_by_label("Size: 42 × 42 × 5 mm");
+        assert!(harness.query_by_label("Magnet diameter").is_none());
+    }
+
     /// An app with one font, so that tests do not depend on the system.
     fn app_with_font() -> App {
         let mut app = App::default();
@@ -493,7 +564,7 @@ mod tests {
         let mut app = app_with_font();
         app.label.tab = true;
         let harness = Harness::builder()
-            .with_size([304.0, 444.0])
+            .with_size([304.0, 468.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in [
             "Underline",
@@ -504,7 +575,7 @@ mod tests {
         ] {
             let rect = harness.get_by_label(name).rect();
             assert!(
-                rect.right() <= 304.0 && rect.bottom() <= 330.0,
+                rect.right() <= 304.0 && rect.bottom() <= 354.0,
                 "{name} {rect:?}"
             );
         }
@@ -526,7 +597,7 @@ mod tests {
     #[test]
     fn every_control_fits_in_the_smallest_window() {
         let harness = Harness::builder()
-            .with_size([304.0, 444.0])
+            .with_size([304.0, 468.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
@@ -539,6 +610,7 @@ mod tests {
             harness.get_by_label("Stacking lip"),
             harness.get_by_label("Label tab"),
             harness.get_by_label("Scoop"),
+            harness.get_by_label("Magnet holes"),
             harness.get_by_label("Save STL…"),
             harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Send to slicer"),
@@ -546,7 +618,7 @@ mod tests {
         ] {
             let rect = node.rect();
             // The rest of the height is for the preview.
-            assert!(rect.right() <= 304.0 && rect.bottom() <= 204.0, "{rect:?}");
+            assert!(rect.right() <= 304.0 && rect.bottom() <= 228.0, "{rect:?}");
         }
     }
 

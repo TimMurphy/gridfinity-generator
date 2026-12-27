@@ -8,6 +8,7 @@ mod foot;
 mod grid;
 mod hollow_bin;
 mod label_tab;
+mod magnets;
 mod mesh;
 mod scoop;
 mod stacking_lip;
@@ -17,7 +18,7 @@ mod text;
 mod three_mf;
 mod walls;
 
-pub use baseplate::{BASEPLATE_HEIGHT, BaseplateUnits, baseplate};
+pub use baseplate::{BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, baseplate};
 pub use foot::{FOOT_HEIGHT, FOOT_SIZE, foot};
 pub use grid::GRID_PITCH;
 pub use hollow_bin::{
@@ -28,6 +29,7 @@ pub use label_tab::{
     LabelTab, SHALLOWEST_TEXT, Side, TAB_DEPTH, TAB_EDGE, TAB_RECESS, TabPosition, TabText,
     TextFit, TextStyle, deepest_text,
 };
+pub use magnets::{MAGNET_HOLE_OFFSET, Magnet};
 pub use mesh::Mesh;
 pub use scoop::{SMALLEST_SCOOP, largest_scoop};
 pub use stacking_lip::STACKING_LIP_HEIGHT;
