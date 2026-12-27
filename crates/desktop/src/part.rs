@@ -116,7 +116,12 @@ impl Part {
             Self::Baseplate(options) => {
                 let BaseplateUnits { length, width } = options.units;
                 let magnets = magnets(options.magnet);
-                format!("baseplate-{length}x{width}{magnets}")
+                let screws = if options.screw.is_some() {
+                    "-screws"
+                } else {
+                    ""
+                };
+                format!("baseplate-{length}x{width}{magnets}{screws}")
             }
         }
     }

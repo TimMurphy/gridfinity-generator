@@ -53,18 +53,20 @@ const SEGMENTS: usize = 32;
 /// The outlines of the four magnet holes in a grid square centred on zero.
 pub(crate) fn magnet_holes(magnet: Magnet) -> Vec<Contour> {
     let centres = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
-    let hole = |(x, y): (f64, f64)| {
-        let point = |i| {
-            let (sin, cos) = (i as f64 / SEGMENTS as f64 * TAU).sin_cos();
-            let radius = magnet.hole_diameter() / 2.0;
-            [
-                x * MAGNET_HOLE_OFFSET + radius * cos,
-                y * MAGNET_HOLE_OFFSET + radius * sin,
-            ]
-        };
-        (0..SEGMENTS).map(point).collect()
+    let radius = magnet.hole_diameter() / 2.0;
+    centres
+        .into_iter()
+        .map(|(x, y)| circle([x * MAGNET_HOLE_OFFSET, y * MAGNET_HOLE_OFFSET], radius))
+        .collect()
+}
+
+/// The outline of a round hole, anticlockwise.
+pub(crate) fn circle([x, y]: [f64; 2], radius: f64) -> Contour {
+    let point = |i| {
+        let (sin, cos) = (i as f64 / SEGMENTS as f64 * TAU).sin_cos();
+        [x + radius * cos, y + radius * sin]
     };
-    centres.into_iter().map(hole).collect()
+    (0..SEGMENTS).map(point).collect()
 }
 
 /// A flat face with holes in it, to repeat on every grid square.

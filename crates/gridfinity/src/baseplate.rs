@@ -1,16 +1,26 @@
 use crate::Mesh;
 use crate::grid::{Facing, GRID_PITCH, Grid};
-use crate::magnets::{FaceWithHoles, MAGNET_HOLE_OFFSET, Magnet, add_magnet_hole, magnet_holes};
+use crate::magnets::{
+    FaceWithHoles, MAGNET_HOLE_OFFSET, Magnet, add_magnet_hole, circle, magnet_holes,
+};
+use crate::screws::Screw;
 use crate::surface::Surface;
 
-/// Height of a baseplate without magnet holes.
+/// Height of a baseplate without holes for magnets or screws.
 pub const BASEPLATE_HEIGHT: f64 = CLEARANCE + LOWER_CHAMFER + STRAIGHT + UPPER_CHAMFER;
 
-/// Thickness of the floor under each magnet.
-const UNDER_MAGNETS: f64 = 1.0;
+/// Thickness of the floor under each magnet and each countersink.
+const UNDER_HOLES: f64 = 1.0;
 
-/// Distance between the magnet holes and the opening in the floor.
-const BESIDE_MAGNETS: f64 = 2.0;
+/// Distance between the holes and the openings in the floor.
+const BESIDE_HOLES: f64 = 2.0;
+
+/// Distance from the middle of a square to the far edges of its openings, if
+/// there are no magnet holes. This leaves a rim round the bottom of the socket.
+const OPENING_REACH: f64 = 16.25;
+
+/// The narrowest arm worth adding to an opening.
+const NARROWEST_ARM: f64 = 1.0;
 
 /// Corner radius of a baseplate, and of its sockets at their widest. This makes
 /// each socket as wide as a grid square, so neighbours meet in a sharp ridge.
@@ -39,6 +49,9 @@ pub struct BaseplateOptions {
     /// Adds a floor with four holes for magnets of this size in every socket,
     /// open at the top. This makes the baseplate higher.
     pub magnet: Option<Magnet>,
+    /// Adds a floor with a countersunk hole for a screw of this size in the
+    /// middle of every socket. This makes the baseplate higher.
+    pub screw: Option<Screw>,
 }
 
 impl BaseplateOptions {
@@ -55,14 +68,16 @@ impl BaseplateOptions {
 
     /// Height of the bottom of the sockets.
     fn floor(self) -> f64 {
-        self.magnet
-            .map_or(0.0, |magnet| magnet.hole_depth() + UNDER_MAGNETS)
+        let magnet = self.magnet.map(Magnet::hole_depth);
+        let screw = self.screw.map(Screw::countersink_depth);
+        let deepest = magnet.into_iter().chain(screw).reduce(f64::max);
+        deepest.map_or(0.0, |depth| depth + UNDER_HOLES)
     }
 }
 
 /// A frame that holds bins in place, with a socket for every grid square. It is
 /// centred on the Z axis and stands on `z = 0`. The sockets have no floor, unless
-/// there are magnet holes.
+/// there are holes for magnets or screws.
 ///
 /// # Panics
 ///
@@ -80,13 +95,19 @@ pub fn baseplate(options: &BaseplateOptions) -> Mesh {
     let grid = Grid::new(units.length, units.width);
     let floor = options.floor();
     let top = floor + BASEPLATE_HEIGHT;
-    let faces = options.magnet.map(|magnet| {
-        let mut holes = magnet_holes(magnet);
-        holes.push(cross(magnet));
+    let faces = (options.magnet.is_some() || options.screw.is_some()).then(|| {
+        let mut upper = options.magnet.map(magnet_holes).unwrap_or_default();
+        let mut lower = Vec::new();
+        if let Some(screw) = options.screw {
+            upper.push(circle([0.0; 2], screw.countersink_diameter() / 2.0));
+            lower.push(circle([0.0; 2], screw.hole_diameter() / 2.0));
+        }
+        let openings = openings(options);
+        upper.extend(openings.iter().cloned());
+        lower.extend(openings);
         (
-            magnet,
-            FaceWithHoles::new(BOTTOM, holes),
-            FaceWithHoles::new(RADIUS, vec![cross(magnet)]),
+            FaceWithHoles::new(BOTTOM, upper),
+            FaceWithHoles::new(RADIUS, lower),
         )
     });
     for cell in grid.cells() {
@@ -104,18 +125,31 @@ pub fn baseplate(options: &BaseplateOptions) -> Mesh {
         }
         let socket = &rings[rings.len() - 1];
         let underside = grid.cell_ring(&mut surface, cell, 0.0, RADIUS);
-        let Some((magnet, upper, lower)) = &faces else {
+        let Some((upper, lower)) = &faces else {
             surface.join(socket, &underside);
             continue;
         };
         let centre = grid.centre(cell);
-        let mut mouths = upper.add(&mut surface, socket, centre, floor, Facing::Up);
-        let opening = mouths.pop().expect("the cross is the last hole");
-        for mouth in mouths {
-            add_magnet_hole(&mut surface, &mouth, *magnet, Facing::Up);
+        let mouths = upper.add(&mut surface, socket, centre, floor, Facing::Up);
+        let ends = lower.add(&mut surface, &underside, centre, 0.0, Facing::Down);
+        // In the order they were added above: magnets, screw, openings.
+        let (mut mouths, mut ends) = (mouths.into_iter(), ends.into_iter());
+        if let Some(magnet) = options.magnet {
+            for mouth in mouths.by_ref().take(4) {
+                add_magnet_hole(&mut surface, &mouth, magnet, Facing::Up);
+            }
         }
-        for below in lower.add(&mut surface, &underside, centre, 0.0, Facing::Down) {
-            surface.join(&opening, &below);
+        if let Some(screw) = options.screw {
+            let z = floor - screw.countersink_depth();
+            let neck = circle(centre, screw.hole_diameter() / 2.0);
+            let neck = surface.ring(neck.into_iter().map(|[x, y]| [x, y, z]));
+            for (mouth, end) in mouths.by_ref().zip(ends.by_ref()).take(1) {
+                surface.join(&mouth, &neck);
+                surface.join(&neck, &end);
+            }
+        }
+        for (mouth, end) in mouths.zip(ends) {
+            surface.join(&mouth, &end);
         }
     }
     grid.fill_gaps(&mut surface, 0.0, RADIUS, Facing::Down);
@@ -127,15 +161,36 @@ pub fn baseplate(options: &BaseplateOptions) -> Mesh {
     surface.into_mesh()
 }
 
-/// The opening in the floor of a socket centred on zero, anticlockwise. It is a
-/// cross, to save plastic. Its arms go between the magnet holes, as far out as
-/// the holes do.
-fn cross(magnet: Magnet) -> Vec<[f64; 2]> {
-    let radius = magnet.hole_diameter() / 2.0;
-    let near = MAGNET_HOLE_OFFSET - radius - BESIDE_MAGNETS;
-    let far = MAGNET_HOLE_OFFSET + radius;
-    let arm = [[far, -near], [far, near], [near, near]];
-    let turns = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
-    let turned = |(cos, sin): (f64, f64)| arm.map(|[x, y]| [x * cos - y * sin, x * sin + y * cos]);
-    turns.into_iter().flat_map(turned).collect()
+/// The openings in the floor of a socket centred on zero, anticlockwise. They
+/// save plastic. Between magnet holes they are a cross, and otherwise a square. A
+/// screw hole is in a bar across the middle, which cuts that in two.
+fn openings(options: &BaseplateOptions) -> Vec<Vec<[f64; 2]>> {
+    let (near, far) = options
+        .magnet
+        .map_or((OPENING_REACH, OPENING_REACH), |magnet| {
+            let radius = magnet.hole_diameter() / 2.0;
+            (
+                MAGNET_HOLE_OFFSET - radius - BESIDE_HOLES,
+                MAGNET_HOLE_OFFSET + radius,
+            )
+        });
+    let Some(screw) = options.screw else {
+        let arm = [[far, -near], [far, near], [near, near]];
+        let turns = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        let turned =
+            |(cos, sin): (f64, f64)| arm.map(|[x, y]| [x * cos - y * sin, x * sin + y * cos]);
+        return vec![turns.into_iter().flat_map(turned).collect()];
+    };
+    let bar = screw.countersink_diameter() / 2.0 + BESIDE_HOLES;
+    let mut right = vec![[near, far]];
+    if near < far && near - bar >= NARROWEST_ARM {
+        // What the bar leaves of the arms to the sides.
+        right.splice(0..0, [[far, bar], [far, near], [near, near]]);
+    } else {
+        right.insert(0, [near, bar]);
+    }
+    let left = right.iter().rev().map(|&[x, y]| [-x, y]);
+    let behind: Vec<_> = right.iter().copied().chain(left).collect();
+    let in_front = behind.iter().map(|&[x, y]| [-x, -y]).collect();
+    vec![behind, in_front]
 }

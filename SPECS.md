@@ -26,11 +26,12 @@ There will not be a command-line version.
 - Bins have a **Stacking lip** checkbox, which starts ticked, and **Label tab** and **Scoop** checkboxes, which do not.
 - Ticking **Scoop** shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
 - Bins and baseplates have a **Magnet holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
+- Baseplates also have a **Screw holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
-- Baseplates have no height box, as only the magnets change their height. Switching between a bin and a baseplate keeps the length and width.
+- Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
 - Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip, and any label tab or raised text above it.
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
@@ -70,7 +71,7 @@ There will not be a command-line version.
 - Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
 - Changing the part or its size fits it in view and keeps the angle. Changing only the label or colours also keeps the zoom.
 - Follows the high contrast theme: a black background, with each face shaded by its direction. In the colours the app starts with, every face of the part has a contrast of at least 3:1 with the background, and so does the text with the top of the tab. Other colours are up to the user.
-- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000.
+- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000, and a baseplate with screw holes as well has about 840,000.
 - Edges are smoothed where the graphics driver supports it.
 - Zooming in works like a camera lens, so it never cuts the part open.
 - Drawn with OpenGL through egui, without adding a 3D engine. If it cannot be drawn, an error is shown in its place and saving still works.
@@ -181,7 +182,7 @@ An optional curve from one inside wall down to the floor, for sliding small part
 
 ### Baseplate
 
-An open frame with a socket for every grid square, and no screw holes. It has no floor, unless it has [magnet holes](#magnet-holes). A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
+An open frame with a socket for every grid square. It has no floor, unless it has [magnet holes](#magnet-holes) or [screw holes](#screw-holes). A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
 
 | Part of the socket, bottom to top | Height                            |
 | --------------------------------- | --------------------------------- |
@@ -215,6 +216,26 @@ Optional round holes for magnets, four in every grid square. They go up from the
 - To save plastic, the floor has an opening in the shape of a cross in every square, 2 mm away from the holes.
 - The holes are plain, with 32 flat sides and no ribs to grip the magnets, which need glue.
 
+### Screw holes
+
+Optional countersunk holes for screwing a baseplate down from above, one in the middle of every grid square. Only baseplates have them.
+
+| Screw holes                           | Size                                  |
+| ------------------------------------- | ------------------------------------- |
+| Default screw                         | 3 mm wide, with a head 6 mm wide      |
+| Screw diameter allowed                | 2 to 5 mm                             |
+| Head diameter allowed                 | 1 mm more than the screw, up to 12 mm |
+| Diameter of the hole                  | 0.4 mm more than the screw            |
+| Diameter of the countersink           | 0.5 mm more than the head             |
+| Slope of the countersink              | 45 degrees                            |
+| Floor under the countersink           | 1 mm or more                          |
+
+- The sizes are our own choices, for ordinary countersunk screws.
+- The head sits just below the floor of the socket, clear of the bins.
+- The floor is 1 mm thicker than the countersink is deep. With the default screw, that adds 2.55 mm and makes the baseplate 7.55 mm high. With magnet holes as well, the floor is as thick as the deeper kind of hole needs, so the defaults make it 8.4 mm high.
+- The hole is in a bar across the socket, along X, that goes 2 mm past the countersink on each side. The rest of the floor is open to save plastic, apart from a rim and the space round any magnet holes.
+- Openings beside the bar that would be less than 1 mm wide are filled in.
+
 ## Export
 
 - STL files are binary, in millimetres.
@@ -222,7 +243,7 @@ Optional round holes for magnets, four in every grid square. They go up from the
 - In 3MF files, text on a label is a separate part of that object, named `Text`, with its own colour. Raised text stands on the tab, and engraved text fills its holes level with the tab. To leave the holes empty, delete that part in the slicer.
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
-- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes.
 
 ## Quality
 
@@ -253,5 +274,5 @@ Optional round holes for magnets, four in every grid square. They go up from the
 - [x] Label tabs
 - [x] Scoops
 - [x] Magnet holes
-- [ ] Screw holes in baseplate
+- [x] Screw holes in baseplate
 - [ ] Shadow boxes with photos

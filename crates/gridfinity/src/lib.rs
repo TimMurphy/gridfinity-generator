@@ -11,6 +11,7 @@ mod label_tab;
 mod magnets;
 mod mesh;
 mod scoop;
+mod screws;
 mod stacking_lip;
 mod stl;
 mod surface;
@@ -32,6 +33,7 @@ pub use label_tab::{
 pub use magnets::{MAGNET_HOLE_OFFSET, Magnet};
 pub use mesh::Mesh;
 pub use scoop::{SMALLEST_SCOOP, largest_scoop};
+pub use screws::Screw;
 pub use stacking_lip::STACKING_LIP_HEIGHT;
 pub use text::Font;
 pub use three_mf::{NamedMesh, write_3mf};
