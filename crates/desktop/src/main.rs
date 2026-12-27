@@ -6,6 +6,9 @@ mod part;
 mod preview;
 mod renderer;
 mod save;
+mod slicer;
+#[cfg(test)]
+mod temp_dir;
 mod theme;
 
 use eframe::egui;

@@ -30,8 +30,21 @@ There will not be a command-line version.
 - Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip end in `-no-lip`.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
-- Closing the app waits for a file that is being written.
+- Closing the app waits for a file that is being written or sent.
 - Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available.
+
+### Send to slicer
+
+- A **Send to slicer** button opens the part in the slicer registered on the system, without a save dialog. That is the default app for 3MF files, whichever slicer it is. The app has no list of slicers and no setting of its own.
+- To use another slicer, change the system's default app for 3MF files.
+- If no app is registered for 3MF files, it says so. It does not fall back to an archive manager, which could open them because they are also ZIP files.
+- Always sends 3MF, as its units are certain.
+- Looks up and starts the slicer with `gio`, which is part of GLib. The slicer keeps running when the app closes.
+- The slicer decides whether to open a new window or use one that is already open.
+- Sent files go in `~/.cache/gridfinity-generator/sent`, which Flatpak slicers can read. Each one gets its own folder, so sending a part again never replaces a file that was changed in the slicer. Files older than a week are deleted at the next send, unless they have been changed.
+- Gives up with an error if `gio` does not respond within 5 seconds, so that it cannot stop the app from closing.
+- Slicers installed as Snaps probably cannot read the sent file, as Snaps have no access to hidden folders such as `~/.cache`. Save the part and open it there instead. This has not been tested.
+- Linux only for now.
 
 ### 3D preview
 
@@ -145,7 +158,7 @@ An open frame with a socket for every grid square, and no floor, magnet holes or
 
 ### Later
 
-- [ ] Send to slicer
+- [x] Send to slicer
 - [x] Stacking lip
 - [ ] Dividers
 - [ ] Label tabs

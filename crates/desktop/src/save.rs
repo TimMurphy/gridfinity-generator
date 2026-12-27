@@ -104,6 +104,7 @@ mod tests {
     use gridfinity::{BinOptions, BinUnits};
 
     use super::*;
+    use crate::temp_dir::TempDir;
 
     const BIN: Part = Part::Bin(BinOptions {
         units: BinUnits {
@@ -117,24 +118,6 @@ mod tests {
         units: BinUnits::MIN,
         stacking_lip: false,
     });
-
-    /// An empty folder that is deleted at the end of the test.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let id = std::process::id();
-            let path = std::env::temp_dir().join(format!("gridfinity-{name}-{id}"));
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn saves_the_chosen_bin() {
