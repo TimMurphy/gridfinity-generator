@@ -31,6 +31,21 @@ There will not be a command-line version.
 - Closing the app waits for a file that is being written.
 - Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available.
 
+### 3D preview
+
+- Fills the window below the controls.
+- Shows the same mesh that is saved, so what you see is what you print.
+- Updates as soon as the length, width or height changes.
+- Starts with the whole bin in view, seen from above and to one side, so that the inside is visible.
+- Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
+- Changing the size fits the new bin in view and keeps the angle.
+- Follows the high contrast theme: a light bin on the black background, with each face shaded by its direction. Every visible face has a contrast of at least 3:1 with the background.
+- Bins are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest bin, 23 × 23 × 142 units, which has about 290,000 triangles.
+- Edges are smoothed where the graphics driver supports it.
+- Zooming in works like a camera lens, so it never cuts the bin open.
+- Drawn with OpenGL through egui, without adding a 3D engine. If it cannot be drawn, an error is shown in its place and saving still works.
+- Viewing only: it does not change the bin or the saved file.
+
 ## Dimensions
 
 All sizes are in millimetres, with Z pointing up. Parts are centred on the Z axis and stand on `z = 0`.
@@ -86,7 +101,7 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 ### Next
 
 - [x] Linux desktop app: choose a size and save as STL
-- [ ] 3D preview in the desktop app
+- [x] 3D preview in the desktop app
 - [ ] 3MF export
 - [x] Hollow 1x1 bins
 - [x] Bins larger than 1x1

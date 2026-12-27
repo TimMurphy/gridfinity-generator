@@ -1,0 +1,407 @@
+use std::f32::consts::FRAC_PI_2;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use eframe::egui_glow::CallbackFn;
+use eframe::{egui, glow};
+use gridfinity::{BinUnits, hollow_bin};
+
+use crate::renderer::{Camera, Renderer, Target, Triangles};
+
+/// An interactive 3D view of a bin.
+#[derive(Default)]
+pub struct Preview {
+    view: View,
+    /// The last size asked for.
+    wanted: Option<BinUnits>,
+    shown: Option<Model>,
+    /// The bin being built on another thread, so that the window keeps
+    /// responding.
+    building: Option<(BinUnits, Receiver<Model>)>,
+    /// A bin that could not be built, so that it is not tried again.
+    failed: Option<BinUnits>,
+    renderer: Arc<Mutex<Renderer>>,
+    /// Size of the picture when last shown.
+    size: egui::Vec2,
+}
+
+struct Model {
+    units: BinUnits,
+    triangles: Arc<Triangles>,
+}
+
+impl Preview {
+    /// Fills the rest of `ui` with a view of the bin.
+    pub fn show(&mut self, ui: &mut egui::Ui, units: BinUnits) {
+        self.update_model(ui.ctx(), units);
+
+        // Not focusable, as it does nothing with the keyboard.
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::DRAG);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), "3D preview")
+        });
+        if !rect.is_positive() {
+            return;
+        }
+        // Pinching also counts as a drag by the first finger.
+        if ui.input(|i| i.multi_touch().is_none()) {
+            self.view.rotate(response.drag_delta());
+        }
+        if response.contains_pointer() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+            self.view.zoom_by((scroll * 0.004).exp() * pinch);
+        }
+
+        let mut renderer = self.renderer.lock().unwrap();
+        if self.size != rect.size() {
+            // Running out of graphics memory may be cured by a smaller picture.
+            self.size = rect.size();
+            renderer.error = None;
+        }
+        let error = renderer.error.clone();
+        drop(renderer);
+        let message = if let Some(error) = error {
+            Some(format!("Could not show the 3D preview: {error}"))
+        } else if self.failed == Some(units) {
+            Some("Could not build the 3D preview.".to_owned())
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            let colour = ui.visuals().error_fg_color;
+            ui.put(
+                rect,
+                egui::Label::new(egui::RichText::new(message).color(colour)),
+            );
+        } else if let Some(model) = &self.shown {
+            let camera = self.view.camera(model.units, rect.aspect_ratio());
+            let triangles = Arc::clone(&model.triangles);
+            let renderer = Arc::clone(&self.renderer);
+            let ctx = ui.ctx().clone();
+            let callback = CallbackFn::new(move |info, painter| {
+                let mut renderer = renderer.lock().unwrap();
+                let target = Target {
+                    framebuffer: painter.intermediate_fbo(),
+                    area: info.viewport_in_pixels(),
+                };
+                renderer.paint(painter.gl(), &target, &triangles, &camera);
+                if renderer.error.is_some() {
+                    // The next frame shows the error instead.
+                    ctx.request_repaint();
+                }
+            });
+            ui.painter().add(egui::PaintCallback {
+                rect,
+                callback: Arc::new(callback),
+            });
+        }
+    }
+
+    pub fn reset_view(&mut self) {
+        self.view = View::default();
+    }
+
+    pub fn destroy(&mut self, gl: &glow::Context) {
+        self.renderer.lock().unwrap().destroy(gl);
+    }
+
+    /// Builds the wanted bin, one at a time. The last one stays on show until
+    /// the next is ready.
+    fn update_model(&mut self, ctx: &egui::Context, wanted: BinUnits) {
+        if self.wanted.replace(wanted) != Some(wanted) {
+            self.view.zoom = 1.0;
+        }
+        let is_wanted = |model: &Model| model.units == wanted;
+        if let Some((units, receiver)) = &self.building {
+            match receiver.try_recv() {
+                Ok(model) => {
+                    // The size may have changed back while this was built.
+                    if !self.shown.as_ref().is_some_and(is_wanted) {
+                        self.shown = Some(model);
+                    }
+                    self.building = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.failed = Some(*units);
+                    self.building = None;
+                }
+            }
+        }
+
+        if self.shown.as_ref().is_some_and(is_wanted) || self.failed == Some(wanted) {
+            return;
+        }
+        let (sender, receiver) = channel();
+        self.building = Some((wanted, receiver));
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            // Repaints even if building the bin panics. The sender is dropped
+            // first, so that the window then sees that it has gone.
+            let _repaint = RepaintOnDrop(ctx);
+            let sender = sender;
+            let triangles = Arc::new(Triangles::new(&hollow_bin(wanted)));
+            // Sending only fails if the app has closed.
+            let _ = sender.send(Model {
+                units: wanted,
+                triangles,
+            });
+        });
+    }
+}
+
+struct RepaintOnDrop(egui::Context);
+
+impl Drop for RepaintOnDrop {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
+/// The angle and distance that the bin is seen from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct View {
+    /// Turn around the Z axis, in radians.
+    yaw: f32,
+    /// Height of the viewer, from level at 0 to straight above at 90 degrees.
+    pitch: f32,
+    /// 1 fits the whole bin in view at any angle.
+    zoom: f32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            yaw: 0.6,
+            pitch: 0.75,
+            zoom: 1.0,
+        }
+    }
+}
+
+impl View {
+    /// Half the vertical field of view, in radians.
+    const HALF_ANGLE: f32 = 0.26;
+
+    /// Turns the bin so that it follows the pointer.
+    fn rotate(&mut self, drag: egui::Vec2) {
+        const RADIANS_PER_POINT: f32 = 0.01;
+        self.yaw += drag.x * RADIANS_PER_POINT;
+        self.pitch = (self.pitch + drag.y * RADIANS_PER_POINT).clamp(-FRAC_PI_2, FRAC_PI_2);
+    }
+
+    fn zoom_by(&mut self, factor: f32) {
+        // Two fingers at the same point give a pinch that is not a number.
+        if factor.is_finite() {
+            self.zoom = (self.zoom * factor).clamp(0.5, 8.0);
+        }
+    }
+
+    /// `aspect` is the width of the picture divided by its height.
+    fn camera(self, units: BinUnits, aspect: f32) -> Camera {
+        let size = units.outside_size().map(|x| x as f32);
+        // A sphere round the bin fits, so the bin does too however it is turned.
+        let radius = size.iter().map(|x| x * x).sum::<f32>().sqrt() / 2.0;
+        let tangent = Self::HALF_ANGLE.tan();
+        let narrowest = (tangent * aspect.min(1.0)).atan();
+        let distance = radius / narrowest.sin();
+        let near = distance - radius;
+        let far = distance + radius;
+        // Zoom like a camera lens. Moving closer would end up inside the bin.
+        let tangent = tangent / self.zoom;
+
+        // Rows of the rotation: right, up and towards the viewer.
+        let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
+        let (pitch_sin, pitch_cos) = self.pitch.sin_cos();
+        let right = [yaw_cos, -yaw_sin, 0.0];
+        let up = [yaw_sin * pitch_sin, yaw_cos * pitch_sin, pitch_cos];
+        let towards = [-yaw_sin * pitch_cos, -yaw_cos * pitch_cos, pitch_sin];
+
+        // Each row of the transform is a direction and an offset. The bin turns
+        // around its middle, which is half its height above z = 0.
+        let middle = size[2] / 2.0;
+        let row = |direction: [f32; 3], scale: f32, offset: f32| {
+            let [x, y, z] = direction.map(|d| d * scale);
+            [x, y, z, offset - z * middle]
+        };
+        let depth_scale = (far + near) / (far - near);
+        let depth_offset = 2.0 * far * near / (far - near);
+        let rows = [
+            row(right, 1.0 / (tangent * aspect), 0.0),
+            row(up, 1.0 / tangent, 0.0),
+            row(towards, -depth_scale, distance * depth_scale - depth_offset),
+            row(towards, -1.0, distance),
+        ];
+        let rotation = [right, up, towards];
+        Camera {
+            transform: std::array::from_fn(|i| rows[i % 4][i / 4]),
+            rotation: std::array::from_fn(|i| rotation[i % 3][i / 3]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BINS: [[u32; 3]; 4] = [[1, 1, 3], [23, 1, 2], [1, 1, 142], [23, 23, 142]];
+
+    fn units([length, width, height]: [u32; 3]) -> BinUnits {
+        BinUnits {
+            length,
+            width,
+            height,
+        }
+    }
+
+    /// Where a point lands in the picture: right, up and depth, from -1 to 1.
+    fn project(camera: &Camera, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let clip: [f32; 4] = std::array::from_fn(|row| {
+            let m = |column: usize| camera.transform[column * 4 + row];
+            m(0) * x + m(1) * y + m(2) * z + m(3)
+        });
+        [clip[0], clip[1], clip[2]].map(|v| v / clip[3])
+    }
+
+    #[test]
+    fn the_whole_bin_fits_at_any_angle() {
+        for bin in BINS {
+            let units = units(bin);
+            let [x, y, z] = units.outside_size().map(|v| v as f32);
+            for (yaw, pitch) in [(0.6, 0.75), (0.0, 0.0), (0.8, 1.57), (2.5, -0.6)] {
+                let view = View {
+                    yaw,
+                    pitch,
+                    zoom: 1.0,
+                };
+                for aspect in [0.3, 1.0, 4.0] {
+                    let camera = view.camera(units, aspect);
+                    for corner in 0..8 {
+                        let side = |bit: u32| if corner & bit == 0 { -0.5 } else { 0.5 };
+                        let point = [x * side(1), y * side(2), z * (side(4) + 0.5)];
+                        let projected = project(&camera, point);
+                        assert!(
+                            projected.iter().all(|v| v.abs() <= 1.001),
+                            "{bin:?} {view:?} {aspect}: {projected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_in_does_not_cut_the_bin_open() {
+        for zoom in [0.5, 1.0, 8.0] {
+            let view = View {
+                yaw: 0.0,
+                pitch: 0.0,
+                zoom,
+            };
+            let camera = view.camera(units([1, 1, 3]), 1.0);
+            // The nearest and furthest walls, seen straight on.
+            for y in [-20.75, 20.75] {
+                let [_, _, depth] = project(&camera, [0.0, y, 10.5]);
+                assert!(depth.abs() <= 1.0, "{zoom}: {depth}");
+            }
+        }
+    }
+
+    #[test]
+    fn starts_above_the_bin_with_the_right_way_up() {
+        let camera = View::default().camera(units([1, 1, 3]), 1.0);
+        let [_, base, base_depth] = project(&camera, [0.0, 0.0, 0.0]);
+        let [_, top, top_depth] = project(&camera, [0.0, 0.0, 21.0]);
+        assert!(top > base);
+        // Smaller depths are nearer, so the top is nearer than the base.
+        assert!(top_depth < base_depth);
+    }
+
+    #[test]
+    fn the_nearest_side_follows_the_pointer() {
+        let level = View {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        };
+        let front = |view: View| project(&view.camera(units([1, 1, 3]), 1.0), [0.0, -20.75, 10.5]);
+
+        let mut view = level;
+        view.rotate(egui::vec2(20.0, 0.0));
+        assert!(front(view)[0] > front(level)[0] + 0.01);
+
+        let mut view = level;
+        view.rotate(egui::vec2(0.0, 20.0));
+        assert!(front(view)[1] < front(level)[1] - 0.01);
+    }
+
+    #[test]
+    fn tilt_and_zoom_stay_within_limits() {
+        let mut view = View::default();
+        view.rotate(egui::vec2(0.0, 10_000.0));
+        assert_eq!(view.pitch, FRAC_PI_2);
+        view.zoom_by(1000.0);
+        assert_eq!(view.zoom, 8.0);
+        view.zoom_by(0.0);
+        assert_eq!(view.zoom, 0.5);
+        view.zoom_by(f32::NAN);
+        assert_eq!(view.zoom, 0.5);
+    }
+
+    #[test]
+    fn a_new_size_is_built_and_fitted_at_the_same_angle() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::default();
+        let build = |preview: &mut Preview, wanted| {
+            for _ in 0..1000 {
+                preview.update_model(&ctx, wanted);
+                if preview.shown.as_ref().is_some_and(|m| m.units == wanted) {
+                    return;
+                }
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the preview was not built");
+        };
+
+        build(&mut preview, units([1, 1, 3]));
+        preview.view.rotate(egui::vec2(30.0, 10.0));
+        preview.view.zoom_by(2.0);
+        let before = preview.view;
+
+        build(&mut preview, units([2, 1, 3]));
+        assert_eq!(
+            preview.view,
+            View {
+                zoom: 1.0,
+                ..before
+            }
+        );
+
+        preview.reset_view();
+        assert_eq!(preview.view, View::default());
+    }
+
+    #[test]
+    fn a_bin_that_is_no_longer_wanted_does_not_replace_the_right_one() {
+        let ctx = egui::Context::default();
+        let model = |bin| Model {
+            units: units(bin),
+            triangles: Arc::new(Triangles::new(&hollow_bin(units(bin)))),
+        };
+        let (sender, receiver) = channel();
+        let mut preview = Preview {
+            wanted: Some(units([1, 1, 3])),
+            shown: Some(model([1, 1, 3])),
+            building: Some((units([2, 1, 3]), receiver)),
+            ..Preview::default()
+        };
+        preview.view.zoom_by(2.0);
+        sender.send(model([2, 1, 3])).unwrap();
+
+        preview.update_model(&ctx, units([1, 1, 3]));
+        assert_eq!(preview.shown.unwrap().units, units([1, 1, 3]));
+        assert!(preview.building.is_none());
+        assert_eq!(preview.view.zoom, 2.0);
+    }
+}

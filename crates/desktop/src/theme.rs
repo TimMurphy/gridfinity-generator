@@ -1,6 +1,6 @@
 use eframe::egui::{Color32, Context, Stroke, Theme, Visuals, style::WidgetVisuals};
 
-const BACKGROUND: Color32 = Color32::BLACK;
+pub const BACKGROUND: Color32 = Color32::BLACK;
 const TEXT: Color32 = Color32::WHITE;
 /// Fills whatever is hovered, focused or pressed, with `BACKGROUND` as its text.
 const HIGHLIGHT: Color32 = Color32::from_rgb(255, 221, 0);
@@ -88,6 +88,10 @@ mod tests {
             visuals.selection.stroke.color,
             widgets.inactive.bg_stroke.color
         );
+
+        // The darkest face in the preview needs 3:1, like other graphics.
+        let darkest = Color32::from_gray((crate::renderer::DARKEST * 255.0) as u8);
+        assert!(contrast(darkest, visuals.panel_fill) >= 3.0);
 
         // Other parts of controls need 3:1.
         assert!(contrast(widgets.inactive.bg_fill, visuals.panel_fill) >= 3.0);
