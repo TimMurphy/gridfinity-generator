@@ -9,7 +9,7 @@ use gridfinity::{BinUnits, GRID_PITCH, UNIT_HEIGHT};
 
 use crate::dialog;
 use crate::preview::Preview;
-use crate::save::save_bin;
+use crate::save::{Format, save_bin};
 
 /// The largest bin the app offers: the most whole units that fit in 1,000 mm
 /// each way. The library has no upper limit.
@@ -73,9 +73,11 @@ impl App {
         ui.add_space(8.0);
 
         ui.horizontal_wrapped(|ui| {
-            let button = egui::Button::new("Save STL…");
-            if ui.add_enabled(self.saving.is_none(), button).clicked() {
-                self.start_save(ui.ctx().clone());
+            for format in Format::ALL {
+                let button = egui::Button::new(format!("Save {}…", format.name()));
+                if ui.add_enabled(self.saving.is_none(), button).clicked() {
+                    self.start_save(ui.ctx().clone(), format);
+                }
             }
             if ui.button("Reset view").clicked() {
                 self.preview.reset_view();
@@ -98,17 +100,17 @@ impl App {
 
     /// Asks where to save and writes the file on another thread, so the window
     /// keeps responding while the dialog is open.
-    fn start_save(&mut self, ctx: egui::Context) {
+    fn start_save(&mut self, ctx: egui::Context, format: Format) {
         let units = self.units;
         let writing = Arc::clone(&self.writing);
         let (sender, receiver) = channel();
         self.saving = Some(receiver);
         self.last_save = None;
         thread::spawn(move || {
-            let result = match dialog::ask_where_to_save(&file_name(units)) {
+            let result = match dialog::ask_where_to_save(&file_name(units, format), format) {
                 Ok(Some(path)) => {
                     let _writing = writing.lock();
-                    Some(save_bin(&path, units))
+                    Some(save_bin(&path, units, format))
                 }
                 Ok(None) => None,
                 Err(message) => Some(Err(message)),
@@ -137,13 +139,14 @@ fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusi
         .labelled_by(label.id);
 }
 
-fn file_name(units: BinUnits) -> String {
+fn file_name(units: BinUnits, format: Format) -> String {
     let BinUnits {
         length,
         width,
         height,
     } = units;
-    format!("bin-{length}x{width}x{height}.stl")
+    let extension = format.extension();
+    format!("bin-{length}x{width}x{height}.{extension}")
 }
 
 impl eframe::App for App {
@@ -201,7 +204,9 @@ mod tests {
         type_units(&mut harness, "Height", "4");
 
         harness.get_by_label("Size: 125.5 × 83.5 × 28 mm");
-        assert_eq!(file_name(harness.state().units), "bin-3x2x4.stl");
+        let units = harness.state().units;
+        assert_eq!(file_name(units, Format::Stl), "bin-3x2x4.stl");
+        assert_eq!(file_name(units, Format::ThreeMf), "bin-3x2x4.3mf");
     }
 
     #[test]
@@ -229,6 +234,7 @@ mod tests {
             harness.get_by_role_and_label(role, "Height"),
             harness.get_by_label("units"),
             harness.get_by_label("Save STL…"),
+            harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Reset view"),
         ] {
             let rect = node.rect();
