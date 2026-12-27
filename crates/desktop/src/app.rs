@@ -7,7 +7,8 @@ use eframe::egui;
 use gridfinity::{BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, UNIT_HEIGHT};
 
 use crate::dialog;
-use crate::part::Part;
+use crate::label::LabelForm;
+use crate::part::{Colours, Part};
 use crate::preview::Preview;
 use crate::save::{Format, save_part};
 use crate::slicer;
@@ -36,8 +37,10 @@ pub struct App {
     kind: Kind,
     /// Baseplates ignore the height, but it is kept for the next bin.
     units: BinUnits,
-    /// Only bins use this.
+    /// Only bins use these.
     stacking_lip: bool,
+    label: LabelForm,
+    colours: Colours,
     preview: Preview,
     /// Set while a part is being saved or sent, including while the save dialog
     /// is open.
@@ -58,6 +61,8 @@ impl Default for App {
                 height: 3,
             },
             stacking_lip: true,
+            label: LabelForm::default(),
+            colours: Colours::default(),
             preview: Preview::default(),
             busy: None,
             outcome: None,
@@ -73,6 +78,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.kind, Kind::Bin, "Hollow bin");
             ui.radio_value(&mut self.kind, Kind::Baseplate, "Baseplate");
+            colour_button(ui, "Colour", &mut self.colours.body);
         });
         ui.add_space(8.0);
 
@@ -89,10 +95,21 @@ impl App {
             ui.label("units");
         });
         if self.kind == Kind::Bin {
-            ui.checkbox(&mut self.stacking_lip, "Stacking lip");
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.stacking_lip, "Stacking lip");
+                ui.checkbox(&mut self.label.tab, "Label tab");
+            });
+            if self.label.tab {
+                self.label
+                    .show(ui, &mut self.colours.text, self.stacking_lip);
+            }
+        }
+        let part = self.part();
+        if let Part::Bin(options) = &part {
+            self.label.show_fit(ui, options);
         }
         // To the nearest hundredth, without zeros on the end.
-        let size = self.part().outside_size();
+        let size = part.outside_size();
         let [length, width, height] = size.map(|x| (x * 100.0).round() / 100.0);
         ui.label(format!("Size: {length} × {width} × {height} mm"));
         ui.add_space(8.0);
@@ -124,7 +141,7 @@ impl App {
         }
         ui.add_space(8.0);
 
-        self.preview.show(ui, self.part());
+        self.preview.show(ui, &part, self.colours);
     }
 
     fn part(&self) -> Part {
@@ -132,6 +149,7 @@ impl App {
             Kind::Bin => Part::Bin(BinOptions {
                 units: self.units,
                 stacking_lip: self.stacking_lip,
+                label_tab: self.label.label_tab(),
             }),
             Kind::Baseplate => Part::Baseplate(BaseplateUnits {
                 length: self.units.length,
@@ -142,14 +160,14 @@ impl App {
 
     /// Asks where to save, then writes the file.
     fn start_save(&mut self, ctx: egui::Context, format: Format) {
-        let part = self.part();
+        let (part, colours) = (self.part(), self.colours);
         let writing = Arc::clone(&self.writing);
         self.start(ctx, move || {
             let file_name = format!("{}.{}", part.file_stem(), format.extension());
             match dialog::ask_where_to_save(&file_name, format) {
                 Ok(Some(path)) => {
                     let _writing = writing.lock();
-                    let saved = save_part(&path, part, format);
+                    let saved = save_part(&path, &part, colours, format);
                     Some(saved.map(|path| format!("Saved {}", path.display())))
                 }
                 Ok(None) => None,
@@ -159,11 +177,11 @@ impl App {
     }
 
     fn start_send(&mut self, ctx: egui::Context) {
-        let part = self.part();
+        let (part, colours) = (self.part(), self.colours);
         let writing = Arc::clone(&self.writing);
         self.start(ctx, move || {
             let _writing = writing.lock();
-            let sent = slicer::send(part);
+            let sent = slicer::send(&part, colours);
             Some(sent.map(|()| "Sent to your slicer".to_owned()))
         });
     }
@@ -202,6 +220,20 @@ fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusi
         .labelled_by(label.id);
 }
 
+/// A labelled box that opens a colour picker.
+pub fn colour_button(ui: &mut egui::Ui, name: &str, colour: &mut [u8; 3]) {
+    let label = ui.label(name);
+    let button = ui.color_edit_button_srgb(colour).labelled_by(label.id);
+    // egui's own outline would not show against the background.
+    let visuals = ui.style().interact(&button);
+    ui.painter().rect_stroke(
+        button.rect.expand(visuals.expansion),
+        visuals.corner_radius,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // eframe hides the window until the first frame is drawn, and some X11
@@ -229,10 +261,16 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
+    use gridfinity::{LabelTab, Side, TabPosition, TabText, TextStyle};
+
     use super::*;
+    use crate::fonts::{FontList, Fonts};
 
     fn harness(app: App) -> Harness<'static, App> {
-        Harness::new_ui_state(|ui, app: &mut App| app.show(ui), app)
+        // The preview repaints until its model is built, however long that takes.
+        Harness::builder()
+            .with_max_steps(100_000)
+            .build_ui_state(|ui, app: &mut App| app.show(ui), app)
     }
 
     /// Clicks a box, replaces its number and presses Enter.
@@ -287,6 +325,132 @@ mod tests {
         assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-no-lip");
     }
 
+    /// An app with one font, so that tests do not depend on the system.
+    fn app_with_font() -> App {
+        let mut app = App::default();
+        app.label.fonts = Fonts::Ready(FontList::built_in());
+        app
+    }
+
+    #[test]
+    fn label_controls_stay_hidden_until_asked_for() {
+        let mut harness = harness(app_with_font());
+        let controls = [
+            "Side",
+            "Position",
+            "Text",
+            "Font",
+            "Bold",
+            "Italic",
+            "Underline",
+            "Size",
+            "Raised",
+            "Engraved",
+            "Text height",
+            "Text colour",
+        ];
+        for name in controls {
+            assert!(harness.query_all_by_label(name).next().is_none(), "{name}");
+        }
+
+        harness.get_by_label("Label tab").click();
+        harness.run();
+        for name in controls {
+            assert!(harness.query_all_by_label(name).next().is_some(), "{name}");
+        }
+        // Without any text, the tab is plain.
+        assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-tab");
+    }
+
+    #[test]
+    fn typing_a_label_puts_text_on_the_chosen_side() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        let mut harness = harness(app);
+        let role = egui::accesskit::Role::TextInput;
+        harness.get_by_role_and_label(role, "Text").click();
+        harness.run();
+        harness.event(egui::Event::Text("M3 bolts, 10 mm".to_owned()));
+        harness.get_by_label("Engraved").click();
+        harness.get_by_label("Underline").click();
+        harness.run();
+        type_units(&mut harness, "Text depth", "0.4");
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Side")
+            .click();
+        harness.run();
+        harness.get_by_label("Left").click();
+        harness.run();
+
+        let part = harness.state().part();
+        assert_eq!(part.file_stem(), "bin-1x1x3-M3-bolts-10-mm");
+        let Part::Bin(options) = part else {
+            panic!("expected a bin");
+        };
+        let tab = options.label_tab.unwrap();
+        assert_eq!(tab.side, Side::Left);
+        let text = tab.text.unwrap();
+        assert_eq!(text.text, "M3 bolts, 10 mm");
+        assert_eq!(text.style, TextStyle::Engraved);
+        assert!(text.underlined);
+        assert_eq!(text.depth, 0.4);
+        harness.get_by_label_contains("Text made smaller to fit");
+    }
+
+    #[test]
+    fn the_position_changes_the_height_of_the_tab() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        let mut harness = harness(app);
+        let role = egui::accesskit::Role::ComboBox;
+        let warning = "Bins cannot stack on this tab. For that, use Recessed.";
+        harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
+        assert!(harness.query_by_label(warning).is_none());
+
+        for (name, position, size) in [
+            ("Top aligned", TabPosition::TopAligned, "24.55"),
+            ("Bottom aligned", TabPosition::BottomAligned, "25.95"),
+        ] {
+            harness.get_by_role_and_label(role, "Position").click();
+            harness.run();
+            harness.get_by_label(name).click();
+            harness.run();
+            let Part::Bin(options) = harness.state().part() else {
+                panic!("expected a bin");
+            };
+            assert_eq!(options.label_tab.unwrap().position, position);
+            harness.get_by_label(&format!("Size: 41.5 × 41.5 × {size} mm"));
+            harness.get_by_label(warning);
+        }
+
+        // Without a lip, there is nothing to stack on anyway.
+        harness.get_by_label("Stacking lip").click();
+        harness.run();
+        assert!(harness.query_by_label(warning).is_none());
+    }
+
+    #[test]
+    fn the_label_controls_fit_in_the_smallest_window() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        let harness = Harness::builder()
+            .with_size([304.0, 444.0])
+            .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        for name in [
+            "Underline",
+            "Raised",
+            "Engraved",
+            "Send to slicer",
+            "Reset view",
+        ] {
+            let rect = harness.get_by_label(name).rect();
+            assert!(
+                rect.right() <= 304.0 && rect.bottom() <= 330.0,
+                "{name} {rect:?}"
+            );
+        }
+    }
+
     #[test]
     fn units_stay_within_the_limits() {
         let mut harness = harness(App::default());
@@ -303,7 +467,7 @@ mod tests {
     #[test]
     fn every_control_fits_in_the_smallest_window() {
         let harness = Harness::builder()
-            .with_size([304.0, 384.0])
+            .with_size([304.0, 444.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
@@ -314,6 +478,7 @@ mod tests {
             harness.get_by_role_and_label(role, "Height"),
             harness.get_by_label("units"),
             harness.get_by_label("Stacking lip"),
+            harness.get_by_label("Label tab"),
             harness.get_by_label("Save STL…"),
             harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Send to slicer"),
@@ -351,6 +516,26 @@ mod tests {
         let [length, width, height] = app.part().outside_size();
         assert_eq!((length, width), (965.5, 965.5));
         assert!(height > 993.0 && height < 1000.0);
+        // The tallest label there is.
+        let list = FontList::built_in();
+        let tab = LabelTab {
+            side: Side::Back,
+            position: TabPosition::BottomAligned,
+            text: Some(TabText {
+                text: "Label".to_owned(),
+                font: list.families[0].load(false, false).unwrap(),
+                size: 5.0,
+                underlined: false,
+                style: TextStyle::Raised,
+                depth: 99.0,
+            }),
+        };
+        let Part::Bin(mut options) = app.part() else {
+            panic!("expected a bin");
+        };
+        options.label_tab = Some(tab);
+        let [_, _, height] = options.outside_size();
+        assert!(height > 999.9 && height < 1000.0);
         app.kind = Kind::Baseplate;
         assert_eq!(app.part().outside_size(), [966.0, 966.0, 5.0]);
     }

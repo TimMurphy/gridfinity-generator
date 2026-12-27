@@ -6,7 +6,7 @@ use std::thread;
 use eframe::egui_glow::CallbackFn;
 use eframe::{egui, glow};
 
-use crate::part::Part;
+use crate::part::{Colours, Part};
 use crate::renderer::{Camera, Renderer, Target, Triangles};
 
 /// An interactive 3D view of a part.
@@ -33,7 +33,7 @@ struct Model {
 
 impl Preview {
     /// Fills the rest of `ui` with a view of the part.
-    pub fn show(&mut self, ui: &mut egui::Ui, part: Part) {
+    pub fn show(&mut self, ui: &mut egui::Ui, part: &Part, colours: Colours) {
         self.update_model(ui.ctx(), part);
 
         // Not focusable, as it does nothing with the keyboard.
@@ -63,7 +63,7 @@ impl Preview {
         drop(renderer);
         let message = if let Some(error) = error {
             Some(format!("Could not show the 3D preview: {error}"))
-        } else if self.failed == Some(part) {
+        } else if self.failed.as_ref() == Some(part) {
             Some("Could not build the 3D preview.".to_owned())
         } else {
             None
@@ -75,7 +75,7 @@ impl Preview {
                 egui::Label::new(egui::RichText::new(message).color(colour)),
             );
         } else if let Some(model) = &self.shown {
-            let camera = self.view.camera(model.part, rect.aspect_ratio());
+            let camera = self.view.camera(&model.part, rect.aspect_ratio());
             let triangles = Arc::clone(&model.triangles);
             let renderer = Arc::clone(&self.renderer);
             let ctx = ui.ctx().clone();
@@ -85,7 +85,7 @@ impl Preview {
                     framebuffer: painter.intermediate_fbo(),
                     area: info.viewport_in_pixels(),
                 };
-                renderer.paint(painter.gl(), &target, &triangles, &camera);
+                renderer.paint(painter.gl(), &target, &triangles, &camera, colours);
                 if renderer.error.is_some() {
                     // The next frame shows the error instead.
                     ctx.request_repaint();
@@ -108,11 +108,16 @@ impl Preview {
 
     /// Builds the wanted part, one at a time. The last one stays on show until
     /// the next is ready.
-    fn update_model(&mut self, ctx: &egui::Context, wanted: Part) {
-        if self.wanted.replace(wanted) != Some(wanted) {
-            self.view.zoom = 1.0;
+    fn update_model(&mut self, ctx: &egui::Context, wanted: &Part) {
+        let last = self.wanted.as_ref();
+        if last != Some(wanted) {
+            // Changing only the label keeps the zoom.
+            if last.map(Part::without_label) != Some(wanted.without_label()) {
+                self.view.zoom = 1.0;
+            }
+            self.wanted = Some(wanted.clone());
         }
-        let is_wanted = |model: &Model| model.part == wanted;
+        let is_wanted = |model: &Model| model.part == *wanted;
         if let Some((part, receiver)) = &self.building {
             match receiver.try_recv() {
                 Ok(model) => {
@@ -124,29 +129,27 @@ impl Preview {
                 }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.failed = Some(*part);
+                    self.failed = Some(part.clone());
                     self.building = None;
                 }
             }
         }
 
-        if self.shown.as_ref().is_some_and(is_wanted) || self.failed == Some(wanted) {
+        if self.shown.as_ref().is_some_and(is_wanted) || self.failed.as_ref() == Some(wanted) {
             return;
         }
         let (sender, receiver) = channel();
-        self.building = Some((wanted, receiver));
+        self.building = Some((wanted.clone(), receiver));
+        let part = wanted.clone();
         let ctx = ctx.clone();
         thread::spawn(move || {
             // Repaints even if building the part panics. The sender is dropped
             // first, so that the window then sees that it has gone.
             let _repaint = RepaintOnDrop(ctx);
             let sender = sender;
-            let triangles = Arc::new(Triangles::new(&wanted.mesh()));
+            let triangles = Arc::new(Triangles::new(&part.pieces()));
             // Sending only fails if the app has closed.
-            let _ = sender.send(Model {
-                part: wanted,
-                triangles,
-            });
+            let _ = sender.send(Model { part, triangles });
         });
     }
 }
@@ -199,7 +202,7 @@ impl View {
     }
 
     /// `aspect` is the width of the picture divided by its height.
-    fn camera(self, part: Part, aspect: f32) -> Camera {
+    fn camera(self, part: &Part, aspect: f32) -> Camera {
         let size = part.outside_size().map(|x| x as f32);
         // A sphere round the part fits, so the part does too however it is turned.
         let radius = size.iter().map(|x| x * x).sum::<f32>().sqrt() / 2.0;
@@ -255,6 +258,7 @@ mod tests {
                 height,
             },
             stacking_lip: true,
+            label_tab: None,
         })
     }
 
@@ -288,7 +292,7 @@ mod tests {
                     zoom: 1.0,
                 };
                 for aspect in [0.3, 1.0, 4.0] {
-                    let camera = view.camera(part, aspect);
+                    let camera = view.camera(&part, aspect);
                     for corner in 0..8 {
                         let side = |bit: u32| if corner & bit == 0 { -0.5 } else { 0.5 };
                         let point = [x * side(1), y * side(2), z * (side(4) + 0.5)];
@@ -311,7 +315,7 @@ mod tests {
                 pitch: 0.0,
                 zoom,
             };
-            let camera = view.camera(bin([1, 1, 3]), 1.0);
+            let camera = view.camera(&bin([1, 1, 3]), 1.0);
             // The nearest and furthest walls, seen straight on.
             for y in [-20.75, 20.75] {
                 let [_, _, depth] = project(&camera, [0.0, y, 10.5]);
@@ -322,7 +326,7 @@ mod tests {
 
     #[test]
     fn starts_above_the_bin_with_the_right_way_up() {
-        let camera = View::default().camera(bin([1, 1, 3]), 1.0);
+        let camera = View::default().camera(&bin([1, 1, 3]), 1.0);
         let [_, base, base_depth] = project(&camera, [0.0, 0.0, 0.0]);
         let [_, top, top_depth] = project(&camera, [0.0, 0.0, 21.0]);
         assert!(top > base);
@@ -337,7 +341,7 @@ mod tests {
             pitch: 0.0,
             zoom: 1.0,
         };
-        let front = |view: View| project(&view.camera(bin([1, 1, 3]), 1.0), [0.0, -20.75, 10.5]);
+        let front = |view: View| project(&view.camera(&bin([1, 1, 3]), 1.0), [0.0, -20.75, 10.5]);
 
         let mut view = level;
         view.rotate(egui::vec2(20.0, 0.0));
@@ -365,9 +369,9 @@ mod tests {
     fn a_new_size_is_built_and_fitted_at_the_same_angle() {
         let ctx = egui::Context::default();
         let mut preview = Preview::default();
-        let build = |preview: &mut Preview, wanted| {
+        let build = |preview: &mut Preview, wanted: Part| {
             for _ in 0..1000 {
-                preview.update_model(&ctx, wanted);
+                preview.update_model(&ctx, &wanted);
                 if preview.shown.as_ref().is_some_and(|m| m.part == wanted) {
                     return;
                 }
@@ -398,8 +402,8 @@ mod tests {
     fn a_bin_that_is_no_longer_wanted_does_not_replace_the_right_one() {
         let ctx = egui::Context::default();
         let model = |part: Part| Model {
+            triangles: Arc::new(Triangles::new(&part.pieces())),
             part,
-            triangles: Arc::new(Triangles::new(&part.mesh())),
         };
         let (sender, receiver) = channel();
         let mut preview = Preview {
@@ -411,7 +415,7 @@ mod tests {
         preview.view.zoom_by(2.0);
         sender.send(model(bin([2, 1, 3]))).unwrap();
 
-        preview.update_model(&ctx, bin([1, 1, 3]));
+        preview.update_model(&ctx, &bin([1, 1, 3]));
         assert_eq!(preview.shown.unwrap().part, bin([1, 1, 3]));
         assert!(preview.building.is_none());
         assert_eq!(preview.view.zoom, 2.0);

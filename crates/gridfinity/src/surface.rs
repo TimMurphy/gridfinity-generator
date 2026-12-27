@@ -23,6 +23,10 @@ impl Surface {
         points.into_iter().map(|point| self.vertex(point)).collect()
     }
 
+    pub fn position(&self, vertex: u32) -> [f64; 3] {
+        self.mesh.vertices[vertex as usize]
+    }
+
     /// Joins two rings of the same length. The surface faces outwards when `to`
     /// is above `from`, upwards when it is inside it, inwards when it is below
     /// and downwards when it is outside.

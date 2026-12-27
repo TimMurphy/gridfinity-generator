@@ -2,7 +2,8 @@ use eframe::egui::{Color32, Context, Stroke, Theme, Visuals, style::WidgetVisual
 
 pub const BACKGROUND: Color32 = Color32::BLACK;
 const TEXT: Color32 = Color32::WHITE;
-/// Fills whatever is hovered, focused or pressed, with `BACKGROUND` as its text.
+/// Text and outline of whatever is hovered, focused or pressed. It is not a fill,
+/// as checkboxes and radio buttons have none behind their text.
 const HIGHLIGHT: Color32 = Color32::from_rgb(255, 221, 0);
 const ERROR: Color32 = Color32::from_rgb(255, 150, 150);
 /// Solid parts of controls that have no text on them.
@@ -28,20 +29,20 @@ fn high_contrast() -> Visuals {
     visuals.selection.stroke = Stroke::new(1.5, HIGHLIGHT);
 
     let widgets = &mut visuals.widgets;
-    set_colours(&mut widgets.noninteractive, BACKGROUND, TEXT);
-    set_colours(&mut widgets.inactive, BACKGROUND, TEXT);
-    set_colours(&mut widgets.open, BACKGROUND, TEXT);
-    set_colours(&mut widgets.hovered, HIGHLIGHT, BACKGROUND);
-    set_colours(&mut widgets.active, HIGHLIGHT, BACKGROUND);
+    set_colours(&mut widgets.noninteractive, TEXT);
+    set_colours(&mut widgets.inactive, TEXT);
+    set_colours(&mut widgets.open, TEXT);
+    set_colours(&mut widgets.hovered, HIGHLIGHT);
+    set_colours(&mut widgets.active, HIGHLIGHT);
     widgets.inactive.bg_fill = CONTROL;
     visuals
 }
 
-fn set_colours(widget: &mut WidgetVisuals, fill: Color32, text: Color32) {
-    widget.bg_fill = fill;
-    widget.weak_bg_fill = fill;
-    widget.bg_stroke = Stroke::new(1.5, TEXT);
-    widget.fg_stroke = Stroke::new(1.5, text);
+fn set_colours(widget: &mut WidgetVisuals, colour: Color32) {
+    widget.bg_fill = BACKGROUND;
+    widget.weak_bg_fill = BACKGROUND;
+    widget.bg_stroke = Stroke::new(1.5, colour);
+    widget.fg_stroke = Stroke::new(1.5, colour);
 }
 
 #[cfg(test)]
@@ -79,6 +80,8 @@ mod tests {
             &widgets.active,
         ] {
             assert!(contrast(widget.text_color(), widget.weak_bg_fill) >= 7.0);
+            // Checkboxes and radio buttons have no fill behind their text.
+            assert!(contrast(widget.text_color(), visuals.panel_fill) >= 7.0);
         }
         assert!(contrast(visuals.error_fg_color, visuals.panel_fill) >= 7.0);
         assert!(contrast(visuals.selection.stroke.color, visuals.selection.bg_fill) >= 7.0);
@@ -93,8 +96,12 @@ mod tests {
         let darkest = Color32::from_gray((crate::renderer::DARKEST * 255.0) as u8);
         assert!(contrast(darkest, visuals.panel_fill) >= 3.0);
 
+        // So does black text, at its brightest, on the top of a white bin.
+        let shine = Color32::from_gray((crate::renderer::SHINE * 255.0) as u8);
+        assert!(contrast(shine, Color32::from_gray(230)) >= 3.0);
+
         // Other parts of controls need 3:1.
         assert!(contrast(widgets.inactive.bg_fill, visuals.panel_fill) >= 3.0);
-        assert!(contrast(widgets.active.bg_fill, visuals.panel_fill) >= 3.0);
+        assert!(contrast(widgets.active.bg_stroke.color, visuals.panel_fill) >= 3.0);
     }
 }

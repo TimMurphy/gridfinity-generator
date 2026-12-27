@@ -100,6 +100,17 @@ impl Grid {
         )
     }
 
+    /// The points of [`Self::outer_ring`], seen from above.
+    pub fn outer_points(self, radius: f64) -> Vec<[f64; 2]> {
+        let points = self.outline().into_iter();
+        points
+            .map(|point| {
+                let [x, y, _] = self.point(point, 0.0, radius);
+                [x, y]
+            })
+            .collect()
+    }
+
     /// The outline of the whole grid. It includes every corner that touches it,
     /// so that walls share the edges of the squares.
     fn outline(self) -> Vec<OutlinePoint> {

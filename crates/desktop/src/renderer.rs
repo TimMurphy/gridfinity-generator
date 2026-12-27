@@ -6,29 +6,41 @@ use eframe::egui::epaint::ViewportInPixels;
 use eframe::egui_glow::ShaderVersion;
 use eframe::glow::{self, HasContext as _};
 
+use crate::part::{Colours, Pieces};
 use crate::theme::BACKGROUND;
 
-/// Brightness of faces turned furthest from the light and straight at it.
+/// Brightness of white faces turned furthest from the light and straight at it.
 pub const DARKEST: f32 = 0.42;
 pub const BRIGHTEST: f32 = 1.0;
+/// Brightness of black faces turned straight at the light, so that their shape
+/// can be seen.
+pub const SHINE: f32 = 0.25;
 
-/// Triangle corners ready for the graphics card: position, then unit normal.
+/// Triangle corners ready for the graphics card: position, unit normal,
+/// then 1 for text or 0 for the rest.
 pub struct Triangles {
     bytes: Vec<u8>,
     corners: i32,
 }
 
-const CORNER_BYTES: i32 = 6 * size_of::<f32>() as i32;
+const CORNER_BYTES: i32 = 7 * size_of::<f32>() as i32;
 
 impl Triangles {
-    pub fn new(mesh: &gridfinity::Mesh) -> Self {
-        let corners = mesh.triangles.len() * 3;
-        let mut bytes = Vec::with_capacity(corners * CORNER_BYTES as usize);
-        for triangle in &mesh.triangles {
-            let positions = triangle.map(|i| mesh.vertices[i as usize]);
-            let normal = normal(positions);
-            for value in positions.iter().flat_map(|p| p.iter().chain(&normal)) {
-                bytes.extend((*value as f32).to_ne_bytes());
+    pub fn new(pieces: &Pieces) -> Self {
+        let meshes = [(Some(&pieces.body), 0.0), (pieces.text.as_ref(), 1.0)];
+        let meshes = meshes.map(|(mesh, is_text)| (mesh.into_iter(), is_text));
+        let mut bytes = Vec::with_capacity(pieces.body.triangles.len() * 3 * CORNER_BYTES as usize);
+        let mut corners = 0;
+        for (mesh, is_text) in meshes.into_iter().flat_map(|(m, t)| m.map(move |m| (m, t))) {
+            corners += mesh.triangles.len() * 3;
+            for triangle in &mesh.triangles {
+                let positions = triangle.map(|i| mesh.vertices[i as usize]);
+                let normal = normal(positions);
+                for position in positions {
+                    for value in position.into_iter().chain(normal).chain([is_text]) {
+                        bytes.extend((value as f32).to_ne_bytes());
+                    }
+                }
             }
         }
         Self {
@@ -100,6 +112,7 @@ impl Renderer {
         target: &Target,
         triangles: &Arc<Triangles>,
         camera: &Camera,
+        colours: Colours,
     ) {
         let area = &target.area;
         if self.error.is_some() || area.width_px <= 0 || area.height_px <= 0 {
@@ -126,14 +139,14 @@ impl Renderer {
             }
         }
 
-        let mut result = objects.draw(gl, target, triangles.corners, camera);
+        let mut result = objects.draw(gl, target, triangles.corners, camera, colours);
         if let Err(error) = &result
             && objects.canvas.samples > 0
         {
             log::warn!("Drawing the 3D preview without smooth edges: {error}");
             objects.canvas.samples = 0;
             objects.canvas.size = [0, 0];
-            result = objects.draw(gl, target, triangles.corners, camera);
+            result = objects.draw(gl, target, triangles.corners, camera, colours);
         }
 
         // egui resets everything else it uses, but not these.
@@ -175,21 +188,31 @@ uniform mat4 u_transform;
 uniform mat3 u_rotation;
 IN vec3 a_position;
 IN vec3 a_normal;
+IN float a_text;
 OUT vec3 v_normal;
+OUT float v_text;
 void main() {
     gl_Position = u_transform * vec4(a_position, 1.0);
     v_normal = u_rotation * a_normal;
+    v_text = a_text;
 }
 ";
 
 const FRAGMENT_SHADER: &str = "
-uniform vec2 u_brightness;
+uniform vec3 u_brightness;
+uniform vec3 u_body;
+uniform vec3 u_text;
 IN vec3 v_normal;
+IN float v_text;
 void main() {
     // The light stays above the viewer's left shoulder.
     vec3 light = normalize(vec3(-0.45, 0.7, 0.55));
     float facing = 0.5 + 0.5 * dot(normalize(v_normal), light);
-    COLOUR = vec4(vec3(mix(u_brightness.x, u_brightness.y, facing)), 1.0);
+    // COLOUR may stand for `colour`, so that name is taken.
+    vec3 own = v_text > 0.5 ? u_text : u_body;
+    vec3 lit = own * mix(u_brightness.x, u_brightness.y, facing);
+    vec3 shine = (1.0 - own) * u_brightness.z * max(2.0 * facing - 1.0, 0.0);
+    COLOUR = vec4(lit + shine, 1.0);
 }
 ";
 
@@ -239,6 +262,7 @@ impl Objects {
             }
             gl.bind_attrib_location(program, 0, "a_position");
             gl.bind_attrib_location(program, 1, "a_normal");
+            gl.bind_attrib_location(program, 2, "a_text");
             gl.link_program(program);
             if !gl.get_program_link_status(program) {
                 return Err(gl.get_program_info_log(program));
@@ -252,9 +276,17 @@ impl Objects {
             let buffer = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vertex_array));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
-            for (index, offset) in [(0, 0), (1, CORNER_BYTES / 2)] {
+            for (index, values, before) in [(0, 3, 0), (1, 3, 3), (2, 1, 6)] {
+                let offset = before * size_of::<f32>() as i32;
                 gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, 3, glow::FLOAT, false, CORNER_BYTES, offset);
+                gl.vertex_attrib_pointer_f32(
+                    index,
+                    values,
+                    glow::FLOAT,
+                    false,
+                    CORNER_BYTES,
+                    offset,
+                );
             }
             gl.bind_vertex_array(None);
             Ok(Self {
@@ -275,6 +307,7 @@ impl Objects {
         target: &Target,
         corners: i32,
         camera: &Camera,
+        colours: Colours,
     ) -> Result<(), String> {
         let area = &target.area;
         let [width, height] = [area.width_px, area.height_px];
@@ -302,7 +335,12 @@ impl Objects {
             gl.uniform_matrix_4_f32_slice(transform.as_ref(), false, &camera.transform);
             let rotation = uniform("u_rotation");
             gl.uniform_matrix_3_f32_slice(rotation.as_ref(), false, &camera.rotation);
-            gl.uniform_2_f32(uniform("u_brightness").as_ref(), DARKEST, BRIGHTEST);
+            let brightness = uniform("u_brightness");
+            gl.uniform_3_f32(brightness.as_ref(), DARKEST, BRIGHTEST, SHINE);
+            for (name, colour) in [("u_body", colours.body), ("u_text", colours.text)] {
+                let [r, g, b] = colour.map(|c| f32::from(c) / 255.0);
+                gl.uniform_3_f32(uniform(name).as_ref(), r, g, b);
+            }
             gl.bind_vertex_array(Some(self.vertex_array));
             gl.draw_arrays(glow::TRIANGLES, 0, corners);
 

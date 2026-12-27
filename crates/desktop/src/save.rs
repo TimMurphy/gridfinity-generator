@@ -3,7 +3,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use crate::part::Part;
+use gridfinity::{NamedMesh, write_3mf};
+
+use crate::part::{Colours, Part, Pieces};
 
 /// A kind of file that the app can save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +34,12 @@ impl Format {
 
 /// Writes a part, adding the format's extension to the name if it is
 /// missing. Returns the path written, or a message to show the user.
-pub fn save_part(path: &Path, part: Part, format: Format) -> Result<PathBuf, String> {
+pub fn save_part(
+    path: &Path,
+    part: &Part,
+    colours: Colours,
+    format: Format,
+) -> Result<PathBuf, String> {
     let extension = format.extension();
     let mut target = path.to_path_buf();
     if !path
@@ -52,11 +59,23 @@ pub fn save_part(path: &Path, part: Part, format: Format) -> Result<PathBuf, Str
         }
     }
 
-    let mesh = part.mesh();
     let mut contents = Cursor::new(Vec::new());
     match format {
-        Format::Stl => mesh.write_stl(&mut contents),
-        Format::ThreeMf => mesh.write_3mf(&mut contents),
+        Format::Stl => part.mesh().write_stl(&mut contents),
+        Format::ThreeMf => {
+            let Pieces { body, text } = part.pieces();
+            let mut meshes = vec![NamedMesh {
+                name: part.name(),
+                mesh: &body,
+                colour: Some(colours.body),
+            }];
+            meshes.extend(text.iter().map(|text| NamedMesh {
+                name: "Text",
+                mesh: text,
+                colour: Some(colours.text),
+            }));
+            write_3mf(&meshes, &mut contents)
+        }
     }
     .and_then(|()| replace_file(&target, contents.get_ref()))
     .map_err(|error| format!("Could not save {}: {error}", target.display()))?;
@@ -113,17 +132,22 @@ mod tests {
             height: 4,
         },
         stacking_lip: true,
+        label_tab: None,
     });
     const OTHER_BIN: Part = Part::Bin(BinOptions {
         units: BinUnits::MIN,
         stacking_lip: false,
+        label_tab: None,
     });
 
     #[test]
     fn saves_the_chosen_bin() {
         let dir = TempDir::new("saves");
         let path = dir.0.join("bin.stl");
-        assert_eq!(save_part(&path, BIN, Format::Stl), Ok(path.clone()));
+        assert_eq!(
+            save_part(&path, &BIN, Colours::default(), Format::Stl),
+            Ok(path.clone())
+        );
 
         let mut expected = Vec::new();
         BIN.mesh().write_stl(&mut expected).unwrap();
@@ -135,11 +159,14 @@ mod tests {
         let dir = TempDir::new("extension");
         let typed = dir.0.join("bin");
         let saved = dir.0.join("bin.stl");
-        assert_eq!(save_part(&typed, BIN, Format::Stl), Ok(saved.clone()));
+        assert_eq!(
+            save_part(&typed, &BIN, Colours::default(), Format::Stl),
+            Ok(saved.clone())
+        );
 
         let before = fs::read(&saved).unwrap();
         assert!(
-            save_part(&typed, OTHER_BIN, Format::Stl)
+            save_part(&typed, &OTHER_BIN, Colours::default(), Format::Stl)
                 .unwrap_err()
                 .contains("already exists")
         );
@@ -150,11 +177,19 @@ mod tests {
     fn saves_3mf_with_its_own_extension() {
         let dir = TempDir::new("3mf");
         assert_eq!(
-            save_part(&dir.0.join("bin.stl"), BIN, Format::ThreeMf),
+            save_part(
+                &dir.0.join("bin.stl"),
+                &BIN,
+                Colours::default(),
+                Format::ThreeMf
+            ),
             Ok(dir.0.join("bin.stl.3mf"))
         );
         let path = dir.0.join("bin.3mf");
-        assert_eq!(save_part(&path, BIN, Format::ThreeMf), Ok(path.clone()));
+        assert_eq!(
+            save_part(&path, &BIN, Colours::default(), Format::ThreeMf),
+            Ok(path.clone())
+        );
         // ZIP archives start like this.
         assert!(fs::read(path).unwrap().starts_with(b"PK\x03\x04"));
     }
@@ -163,11 +198,21 @@ mod tests {
     fn keeps_dots_in_the_name() {
         let dir = TempDir::new("dots");
         assert_eq!(
-            save_part(&dir.0.join("bin v1.5"), BIN, Format::Stl),
+            save_part(
+                &dir.0.join("bin v1.5"),
+                &BIN,
+                Colours::default(),
+                Format::Stl
+            ),
             Ok(dir.0.join("bin v1.5.stl"))
         );
         assert_eq!(
-            save_part(&dir.0.join("BIN.STL"), BIN, Format::Stl),
+            save_part(
+                &dir.0.join("BIN.STL"),
+                &BIN,
+                Colours::default(),
+                Format::Stl
+            ),
             Ok(dir.0.join("BIN.STL"))
         );
     }
@@ -177,7 +222,7 @@ mod tests {
         let dir = TempDir::new("replaces");
         let path = dir.0.join("bin.stl");
         fs::write(&path, "old").unwrap();
-        save_part(&path, BIN, Format::Stl).unwrap();
+        save_part(&path, &BIN, Colours::default(), Format::Stl).unwrap();
         assert!(fs::metadata(&path).unwrap().len() > 3);
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
@@ -193,7 +238,7 @@ mod tests {
 
         // The superuser can write to read-only files.
         if OpenOptions::new().write(true).open(&path).is_err() {
-            assert!(save_part(&path, BIN, Format::Stl).is_err());
+            assert!(save_part(&path, &BIN, Colours::default(), Format::Stl).is_err());
             assert_eq!(fs::read(&path).unwrap(), b"old");
         }
     }
@@ -206,11 +251,11 @@ mod tests {
         std::os::unix::fs::symlink(&file, &link).unwrap();
 
         // The linked file is missing, so there is nowhere to save.
-        assert!(save_part(&link, BIN, Format::Stl).is_err());
-        assert!(save_part(&dir.0.join("link"), BIN, Format::Stl).is_err());
+        assert!(save_part(&link, &BIN, Colours::default(), Format::Stl).is_err());
+        assert!(save_part(&dir.0.join("link"), &BIN, Colours::default(), Format::Stl).is_err());
 
         fs::write(&file, "old").unwrap();
-        save_part(&link, BIN, Format::Stl).unwrap();
+        save_part(&link, &BIN, Colours::default(), Format::Stl).unwrap();
         assert!(fs::metadata(&file).unwrap().len() > 3);
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     }
@@ -221,7 +266,7 @@ mod tests {
         // A folder in the way makes the save fail.
         let path = dir.0.join("bin.stl");
         fs::create_dir(&path).unwrap();
-        assert!(save_part(&path, BIN, Format::Stl).is_err());
+        assert!(save_part(&path, &BIN, Colours::default(), Format::Stl).is_err());
         assert!(path.is_dir());
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
@@ -229,7 +274,13 @@ mod tests {
     #[test]
     fn reports_a_failed_save() {
         let dir = TempDir::new("fails");
-        let error = save_part(&dir.0.join("missing/bin.stl"), BIN, Format::Stl).unwrap_err();
+        let error = save_part(
+            &dir.0.join("missing/bin.stl"),
+            &BIN,
+            Colours::default(),
+            Format::Stl,
+        )
+        .unwrap_err();
         assert!(error.starts_with("Could not save"), "{error}");
     }
 }

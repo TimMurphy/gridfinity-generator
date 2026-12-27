@@ -7,9 +7,16 @@ license = "MIT"
 repository = "https://github.com/TimMurphy/gridfinity-generator"
 
 [dependencies]
+harfrust = "0.15"
+i_overlay = "9.5.0"
+skrifa = "0.49"
+spade = "2.15.1"
+unicode-bidi = "0.3.18"
+unicode-segmentation = "1.14.0"
 zip = { version = "9.10.1", default-features = false, features = [
     "deflate-flate2-zlib-rs",
 ] }
 
 [dev-dependencies]
+epaint_default_fonts = "0.38.1"
 roxmltree = "0.21.3"
