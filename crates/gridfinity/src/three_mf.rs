@@ -22,59 +22,120 @@ const RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 impl Mesh {
     /// Writes the mesh as a 3MF file with one object, in millimetres.
     pub fn write_3mf(&self, writer: impl Write + Seek) -> io::Result<()> {
-        // 3MF files are ZIP archives.
-        let mut zip = ZipWriter::new(writer);
-        for (name, contents) in [
-            ("[Content_Types].xml", CONTENT_TYPES),
-            ("_rels/.rels", RELATIONSHIPS),
-            ("3D/3dmodel.model", &self.model_xml()),
-        ] {
-            zip.start_file(name, SimpleFileOptions::default())?;
-            zip.write_all(contents.as_bytes())?;
-        }
-        zip.finish()?.flush()
+        let part = NamedMesh {
+            name: "Part",
+            mesh: self,
+            colour: None,
+        };
+        write_3mf(&[part], writer)
     }
+}
 
-    fn model_xml(&self) -> String {
-        let mut xml = String::from(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+/// A mesh to write to a 3MF file.
+#[derive(Debug, Clone, Copy)]
+pub struct NamedMesh<'a> {
+    pub name: &'a str,
+    pub mesh: &'a Mesh,
+    /// Red, green and blue. Slicers may show it, or use it to pick a filament.
+    pub colour: Option<[u8; 3]>,
+}
+
+/// Writes meshes with their names as a 3MF file, in millimetres. Several meshes
+/// become parts of one object, so that slicers keep them together but can print
+/// each in its own colour.
+pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
+    // 3MF files are ZIP archives.
+    let mut zip = ZipWriter::new(writer);
+    for (name, contents) in [
+        ("[Content_Types].xml", CONTENT_TYPES),
+        ("_rels/.rels", RELATIONSHIPS),
+        ("3D/3dmodel.model", &model_xml(parts)),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        zip.write_all(contents.as_bytes())?;
+    }
+    zip.finish()?.flush()
+}
+
+fn model_xml(parts: &[NamedMesh<'_>]) -> String {
+    let mut xml = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
 <metadata name="Application">Gridfinity Generator</metadata>
 <resources>
-<object id="1" type="model">
-<mesh>
-<vertices>
 "#,
+    );
+    // Writing to a string cannot fail.
+    // All resources share one series of numbers.
+    let colours = parts.len() + 2;
+    if parts.iter().any(|part| part.colour.is_some()) {
+        let _ = writeln!(xml, r#"<basematerials id="{colours}">"#);
+        for part in parts {
+            let name = escaped(part.name);
+            let [r, g, b] = part.colour.unwrap_or([255; 3]);
+            let _ = writeln!(
+                xml,
+                r##"<base name="{name}" displaycolor="#{r:02X}{g:02X}{b:02X}"/>"##
+            );
+        }
+        xml.push_str("</basematerials>\n");
+    }
+    for (i, NamedMesh { name, mesh, colour }) in parts.iter().enumerate() {
+        let (id, name) = (i + 1, escaped(name));
+        let material = match colour {
+            Some(_) => format!(r#" pid="{colours}" pindex="{i}""#),
+            None => String::new(),
+        };
+        let _ = writeln!(
+            xml,
+            r#"<object id="{id}" name="{name}" type="model"{material}>"#
         );
-        // Writing to a string cannot fail.
-        for vertex in &self.vertices {
+        xml.push_str("<mesh>\n<vertices>\n");
+        for vertex in &mesh.vertices {
             let [x, y, z] = vertex.map(rounded);
             let _ = writeln!(xml, r#"<vertex x="{x}" y="{y}" z="{z}"/>"#);
         }
         xml.push_str("</vertices>\n<triangles>\n");
-        for [a, b, c] in &self.triangles {
+        for [a, b, c] in &mesh.triangles {
             let _ = writeln!(xml, r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#);
         }
+        xml.push_str("</triangles>\n</mesh>\n</object>\n");
+    }
+    let mut printed = parts.len();
+    if parts.len() > 1 {
+        printed += 1;
+        let name = escaped(parts[0].name);
+        let _ = writeln!(xml, r#"<object id="{printed}" name="{name}" type="model">"#);
+        xml.push_str("<components>\n");
+        for id in 1..printed {
+            let _ = writeln!(xml, r#"<component objectid="{id}"/>"#);
+        }
+        xml.push_str("</components>\n</object>\n");
+    }
 
-        // Printers only have space where X, Y and Z are positive.
-        let [x, y, z] = [0, 1, 2].map(|axis| {
-            let lowest = self.vertices.iter().map(|v| v[axis]).reduce(f64::min);
-            rounded(-lowest.unwrap_or(0.0))
-        });
-        let _ = write!(
-            xml,
-            r#"</triangles>
-</mesh>
-</object>
-</resources>
+    // Printers only have space where X, Y and Z are positive.
+    let [x, y, z] = [0, 1, 2].map(|axis| {
+        let vertices = parts.iter().flat_map(|part| &part.mesh.vertices);
+        let lowest = vertices.map(|v| v[axis]).reduce(f64::min);
+        rounded(-lowest.unwrap_or(0.0))
+    });
+    let _ = write!(
+        xml,
+        r#"</resources>
 <build>
-<item objectid="1" transform="1 0 0 0 1 0 0 0 1 {x} {y} {z}"/>
+<item objectid="{printed}" transform="1 0 0 0 1 0 0 0 1 {x} {y} {z}"/>
 </build>
 </model>
 "#
-        );
-        xml
-    }
+    );
+    xml
+}
+
+/// Text that is safe inside an XML attribute.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
 }
 
 /// Rounds to a millionth of a millimetre, for shorter numbers.

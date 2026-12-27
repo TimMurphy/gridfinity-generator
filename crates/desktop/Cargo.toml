@@ -15,6 +15,7 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "wayland",
     "x11",
 ] }
+fontdb = "0.24.0"
 gridfinity = { path = "../gridfinity" }
 log = "0.4"
 rfd = "0.18.0"

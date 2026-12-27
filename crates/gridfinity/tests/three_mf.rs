@@ -3,20 +3,23 @@
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
-use gridfinity::{BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, foot, hollow_bin};
+use gridfinity::{
+    BaseplateUnits, BinOptions, BinUnits, Mesh, NamedMesh, baseplate, foot, hollow_bin, write_3mf,
+};
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
 
 const NAMESPACE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 
 fn bin() -> Mesh {
-    hollow_bin(BinOptions {
+    hollow_bin(&BinOptions {
         units: BinUnits {
             length: 3,
             width: 2,
             height: 3,
         },
         stacking_lip: true,
+        label_tab: None,
     })
 }
 
@@ -124,4 +127,57 @@ fn is_placed_where_a_printer_can_reach() {
         item.attribute("transform"),
         Some("1 0 0 0 1 0 0 0 1 62.75 41.75 0")
     );
+}
+
+#[test]
+fn several_meshes_become_coloured_parts_of_one_object() {
+    let (body, text) = (bin(), foot());
+    let parts = [
+        NamedMesh {
+            name: "Bin",
+            mesh: &body,
+            colour: Some([255, 255, 255]),
+        },
+        NamedMesh {
+            name: "\"<Text> & more\"",
+            mesh: &text,
+            colour: Some([0, 16, 171]),
+        },
+    ];
+    let mut file = Cursor::new(Vec::new());
+    write_3mf(&parts, &mut file).unwrap();
+    let xml = read_part(&mut ZipArchive::new(file).unwrap(), "3D/3dmodel.model");
+    let document = Document::parse(&xml).unwrap();
+
+    let objects: Vec<_> = all(&document, "object").collect();
+    let [first, second, whole] = objects[..] else {
+        panic!("expected three objects");
+    };
+    assert_eq!(second.attribute("name"), Some(parts[1].name));
+    let components = all(&document, "component").map(|c| c.attribute("objectid"));
+    assert_eq!(
+        components.collect::<Vec<_>>(),
+        [first.attribute("id"), second.attribute("id")]
+    );
+    let items: Vec<_> = all(&document, "item").collect();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].attribute("objectid"), whole.attribute("id"));
+
+    // Each object points at its colour.
+    let materials = all(&document, "basematerials").next().unwrap();
+    let colours: Vec<_> = all(&document, "base")
+        .map(|base| base.attribute("displaycolor").unwrap())
+        .collect();
+    assert_eq!(colours, ["#FFFFFF", "#0010AB"]);
+    for (object, index) in [(first, "0"), (second, "1")] {
+        assert_eq!(object.attribute("pid"), materials.attribute("id"));
+        assert_eq!(object.attribute("pindex"), Some(index));
+    }
+
+    let ids: Vec<_> = objects
+        .iter()
+        .chain([&materials])
+        .map(|n| n.attribute("id"))
+        .collect();
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 4);
 }

@@ -3,18 +3,30 @@
 //! All dimensions are in millimetres, with Z pointing up.
 
 mod baseplate;
+mod flat;
 mod foot;
 mod grid;
 mod hollow_bin;
+mod label_tab;
 mod mesh;
 mod stacking_lip;
 mod stl;
 mod surface;
+mod text;
 mod three_mf;
 
 pub use baseplate::{BASEPLATE_HEIGHT, BaseplateUnits, baseplate};
 pub use foot::{FOOT_HEIGHT, FOOT_SIZE, foot};
 pub use grid::GRID_PITCH;
-pub use hollow_bin::{BinOptions, BinUnits, UNIT_HEIGHT, WALL_THICKNESS, hollow_bin};
+pub use hollow_bin::{
+    BinOptions, BinParts, BinUnits, UNIT_HEIGHT, WALL_THICKNESS, hollow_bin, hollow_bin_parts,
+    text_fit,
+};
+pub use label_tab::{
+    LabelTab, SHALLOWEST_TEXT, Side, TAB_DEPTH, TAB_EDGE, TAB_RECESS, TabPosition, TabText,
+    TextFit, TextStyle, deepest_text,
+};
 pub use mesh::Mesh;
 pub use stacking_lip::STACKING_LIP_HEIGHT;
+pub use text::Font;
+pub use three_mf::{NamedMesh, write_3mf};

@@ -2,6 +2,8 @@
 
 mod app;
 mod dialog;
+mod fonts;
+mod label;
 mod part;
 mod preview;
 mod renderer;
@@ -20,7 +22,7 @@ fn main() -> eframe::Result {
             .with_title("Gridfinity Generator")
             .with_maximized(true)
             .with_inner_size([800.0, 600.0])
-            .with_min_inner_size([320.0, 400.0]),
+            .with_min_inner_size([320.0, 460.0]),
         ..Default::default()
     };
     eframe::run_native(

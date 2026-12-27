@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::part::Part;
+use crate::part::{Colours, Part};
 use crate::save::{Format, save_part};
 
 /// How long to keep files that were sent, as a slicer may read one again.
@@ -19,11 +19,11 @@ const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// Writes a part to the app's cache folder and opens it in the registered
 /// slicer. Returns a message to show the user if that fails.
-pub fn send(part: Part) -> Result<(), String> {
+pub fn send(part: &Part, colours: Colours) -> Result<(), String> {
     // Not the system's temporary folder, which Flatpak apps cannot see.
     let folder = cache_folder().ok_or("Could not find a folder for the slicer's file.")?;
     let folder = folder.join("gridfinity-generator").join("sent");
-    let file = write_part(&folder, part, SystemTime::now())?;
+    let file = write_part(&folder, part, colours, SystemTime::now())?;
 
     // A 3MF file is also a ZIP file, so without a slicer it would open in an
     // archive manager.
@@ -102,7 +102,12 @@ fn run(command: &mut Command, limit: Duration) -> Result<Output, String> {
 
 /// Writes a part as 3MF in a new folder inside `sent`, so that it never replaces
 /// a file that the user has since changed in the slicer. Deletes old files.
-fn write_part(sent: &Path, part: Part, now: SystemTime) -> Result<PathBuf, String> {
+fn write_part(
+    sent: &Path,
+    part: &Part,
+    colours: Colours,
+    now: SystemTime,
+) -> Result<PathBuf, String> {
     delete_old(sent, now);
 
     let failed = |error| format!("Could not create a folder in {}: {error}", sent.display());
@@ -121,7 +126,7 @@ fn write_part(sent: &Path, part: Part, now: SystemTime) -> Result<PathBuf, Strin
 
     let format = Format::ThreeMf;
     let name = format!("{}.{}", part.file_stem(), format.extension());
-    let file = save_part(&folder.join(name), part, format)?;
+    let file = save_part(&folder.join(name), part, colours, format)?;
     // Giving the file the same time shows later whether it has been changed. If
     // this fails, the file is kept for good.
     let _ = File::options()
@@ -198,12 +203,12 @@ mod tests {
     fn sending_again_keeps_the_earlier_file() {
         let dir = TempDir::new("sent-again");
         let now = SystemTime::now();
-        let first = write_part(&dir.0, PLATE, now).unwrap();
+        let first = write_part(&dir.0, &PLATE, Colours::default(), now).unwrap();
         assert!(first.ends_with("baseplate-2x1.3mf"));
         assert!(fs::read(&first).unwrap().starts_with(b"PK\x03\x04"));
 
         fs::write(&first, "changed").unwrap();
-        let second = write_part(&dir.0, PLATE, now).unwrap();
+        let second = write_part(&dir.0, &PLATE, Colours::default(), now).unwrap();
         assert_ne!(first, second);
         assert_eq!(fs::read(first).unwrap(), b"changed");
     }
@@ -214,7 +219,7 @@ mod tests {
         let now = SystemTime::now();
         let sent = |days: u64| {
             let time = now - Duration::from_secs(days * 24 * 60 * 60);
-            write_part(&dir.0, PLATE, time).unwrap()
+            write_part(&dir.0, &PLATE, Colours::default(), time).unwrap()
         };
         let [old, changed, recent] = [9, 8, 6].map(sent);
         fs::write(&changed, "changed").unwrap();

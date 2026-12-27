@@ -1,30 +1,92 @@
-use gridfinity::{BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, hollow_bin};
+use gridfinity::{
+    BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, hollow_bin, hollow_bin_parts,
+};
+
+/// The longest text to put in a file name.
+const LONGEST_NAME: usize = 40;
 
 /// Something the app can show and save.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Bin(BinOptions),
     Baseplate(BaseplateUnits),
 }
 
+/// The meshes to print in different colours.
+pub struct Pieces {
+    pub body: Mesh,
+    pub text: Option<Mesh>,
+}
+
+/// Red, green and blue of each piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colours {
+    pub body: [u8; 3],
+    pub text: [u8; 3],
+}
+
+impl Default for Colours {
+    fn default() -> Self {
+        Self {
+            body: [255; 3],
+            text: [0; 3],
+        }
+    }
+}
+
 impl Part {
     /// Outside length, width and height in millimetres.
-    pub fn outside_size(self) -> [f64; 3] {
+    pub fn outside_size(&self) -> [f64; 3] {
         match self {
             Self::Bin(options) => options.outside_size(),
             Self::Baseplate(units) => units.outside_size(),
         }
     }
 
-    pub fn mesh(self) -> Mesh {
+    pub fn without_label(&self) -> Self {
+        match self {
+            Self::Bin(options) => Self::Bin(BinOptions {
+                label_tab: None,
+                ..options.clone()
+            }),
+            Self::Baseplate(units) => Self::Baseplate(*units),
+        }
+    }
+
+    /// The whole part as one mesh, for formats that only hold one.
+    pub fn mesh(&self) -> Mesh {
         match self {
             Self::Bin(options) => hollow_bin(options),
-            Self::Baseplate(units) => baseplate(units),
+            Self::Baseplate(units) => baseplate(*units),
+        }
+    }
+
+    pub fn pieces(&self) -> Pieces {
+        match self {
+            Self::Bin(options) => {
+                let parts = hollow_bin_parts(options);
+                Pieces {
+                    body: parts.bin,
+                    text: parts.text,
+                }
+            }
+            Self::Baseplate(_) => Pieces {
+                body: self.mesh(),
+                text: None,
+            },
+        }
+    }
+
+    /// What to call the body in a file.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Bin(_) => "Bin",
+            Self::Baseplate(_) => "Baseplate",
         }
     }
 
     /// A name for its file, without an extension.
-    pub fn file_stem(self) -> String {
+    pub fn file_stem(&self) -> String {
         match self {
             Self::Bin(options) => {
                 let BinUnits {
@@ -33,11 +95,38 @@ impl Part {
                     height,
                 } = options.units;
                 let lip = if options.stacking_lip { "" } else { "-no-lip" };
-                format!("bin-{length}x{width}x{height}{lip}")
+                let mut stem = format!("bin-{length}x{width}x{height}{lip}");
+                if let Some(tab) = &options.label_tab {
+                    let text = tab.text.as_ref().map(|text| for_file_name(&text.text));
+                    let text = text.filter(|text| !text.is_empty());
+                    stem.push('-');
+                    stem.push_str(text.as_deref().unwrap_or("tab"));
+                }
+                stem
             }
             Self::Baseplate(BaseplateUnits { length, width }) => {
                 format!("baseplate-{length}x{width}")
             }
         }
+    }
+}
+
+/// The words of some text, joined by hyphens.
+fn for_file_name(text: &str) -> String {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let short: String = words.join("-").chars().take(LONGEST_NAME).collect();
+    short.trim_end_matches('-').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_use_only_letters_and_digits() {
+        assert_eq!(for_file_name(" M3 × 10/12 \"Écrous\"… "), "M3-10-12-Écrous");
+        assert_eq!(for_file_name("../.."), "");
+        assert_eq!(for_file_name(&"ab ".repeat(50)).chars().count(), 38 + 2);
     }
 }

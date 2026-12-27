@@ -13,7 +13,12 @@ const UPPER_CHAMFER: f64 = 1.9;
 
 /// Height of the upright edge under the lowest chamfer. Below that, the lip
 /// slopes back to the wall, so that it prints without support.
-const EDGE: f64 = 1.2;
+pub(crate) const EDGE: f64 = 1.2;
+
+/// Corner radius of the upright wall in the middle.
+const WAIST: f64 = FOOT_RADIUS - UPPER_CHAMFER;
+/// Corner radius of the opening, where the lip is narrowest.
+pub(crate) const NARROWEST: f64 = WAIST - LOWER_CHAMFER;
 
 /// Radius that rounds off the sharp tip, where the upper chamfer would meet the
 /// outside of the bin.
@@ -26,9 +31,6 @@ const ROUNDING_CENTRE: f64 = LOWER_CHAMFER + STRAIGHT + UPPER_CHAMFER - ROUNDING
 /// radii. It goes up the outside and down to the inside wall, which has the
 /// corner radius `wall`.
 pub(crate) fn stacking_lip(top: f64, wall: f64) -> impl Iterator<Item = (f64, f64)> {
-    const WAIST: f64 = FOOT_RADIUS - UPPER_CHAMFER;
-    const NARROWEST: f64 = WAIST - LOWER_CHAMFER;
-
     // From facing straight out to facing square to the upper chamfer.
     const STEPS: u32 = 6;
     const _: () = assert!(STEPS as f64 * FRAC_PI_8 == 3.0 * FRAC_PI_4);
