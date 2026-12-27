@@ -47,6 +47,7 @@ fn plate((length, width): (u32, u32), magnet: Option<Magnet>) -> BaseplateOption
     BaseplateOptions {
         units: BaseplateUnits { length, width },
         magnet,
+        screw: None,
     }
 }
 

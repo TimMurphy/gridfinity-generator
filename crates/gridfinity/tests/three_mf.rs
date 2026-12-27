@@ -33,6 +33,7 @@ fn plate() -> Mesh {
             width: 2,
         },
         magnet: None,
+        screw: None,
     })
 }
 

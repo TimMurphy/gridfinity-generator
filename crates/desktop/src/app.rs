@@ -6,7 +6,7 @@ use std::thread;
 use eframe::egui;
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, Magnet, SMALLEST_SCOOP,
-    UNIT_HEIGHT, largest_scoop,
+    Screw, UNIT_HEIGHT, largest_scoop,
 };
 
 use crate::dialog;
@@ -43,6 +43,10 @@ pub struct App {
     /// Bins and baseplates share this, so that they match.
     magnet_holes: bool,
     magnet: Magnet,
+    /// Only baseplates use these.
+    screw_holes: bool,
+    /// As chosen, which can be a smaller head than this screw allows.
+    screw: Screw,
     /// Only bins use these.
     stacking_lip: bool,
     scoop: bool,
@@ -71,6 +75,8 @@ impl Default for App {
             },
             magnet_holes: false,
             magnet: Magnet::STANDARD,
+            screw_holes: false,
+            screw: Screw::STANDARD,
             stacking_lip: true,
             scoop: false,
             scoop_radius: 10.0,
@@ -123,6 +129,13 @@ impl App {
                 );
             if self.magnet_holes {
                 self.magnet_boxes(ui);
+            }
+            if self.kind == Kind::Baseplate {
+                ui.checkbox(&mut self.screw_holes, "Screw holes")
+                    .on_hover_text("One in the middle of each grid square, to screw the baseplate down");
+                if self.screw_holes {
+                    self.screw_boxes(ui);
+                }
             }
         });
         if self.kind == Kind::Bin && self.label.tab {
@@ -194,6 +207,7 @@ impl App {
 
     fn magnet_boxes(&mut self, ui: &mut egui::Ui) {
         let magnet = &mut self.magnet;
+        let hint = "The size of the magnet itself. The hole is made a little larger.";
         for (name, value, range) in [
             ("Magnet diameter", &mut magnet.diameter, Magnet::DIAMETERS),
             (
@@ -202,16 +216,22 @@ impl App {
                 Magnet::THICKNESSES,
             ),
         ] {
-            let label = ui.label(name);
-            let number = egui::DragValue::new(value)
-                .range(range)
-                .speed(0.05)
-                .max_decimals(2)
-                .suffix(" mm");
-            ui.add(number)
-                .labelled_by(label.id)
-                .on_hover_text("The size of the magnet itself. The hole is made a little larger.");
+            millimetres_box(ui, name, value, range).on_hover_text(hint);
         }
+    }
+
+    fn screw_boxes(&mut self, ui: &mut egui::Ui) {
+        let hint = "The size of the screw itself. The hole is made a little larger.";
+        let diameter = &mut self.screw.diameter;
+        millimetres_box(ui, "Screw diameter", diameter, Screw::DIAMETERS).on_hover_text(hint);
+        let heads = self.screw.head_diameters();
+        let mut head = self.screw.head_diameter.max(*heads.start());
+        let response = millimetres_box(ui, "Head diameter", &mut head, heads);
+        // Typing a wider screw must not lose the choice.
+        if response.changed() {
+            self.screw.head_diameter = head;
+        }
+        response.on_hover_text(hint);
     }
 
     fn part(&self) -> Part {
@@ -229,6 +249,7 @@ impl App {
                     width: self.units.width,
                 },
                 magnet: self.magnet_holes.then_some(self.magnet),
+                screw: self.screw_holes.then_some(self.screw),
             }),
         }
     }
@@ -293,6 +314,22 @@ fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusi
     let label = ui.label(name);
     ui.add(egui::DragValue::new(value).range(range))
         .labelled_by(label.id);
+}
+
+/// A labelled box for typing a size to the nearest hundredth.
+fn millimetres_box(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut f64,
+    range: RangeInclusive<f64>,
+) -> egui::Response {
+    let label = ui.label(name);
+    let number = egui::DragValue::new(value)
+        .range(range)
+        .speed(0.05)
+        .max_decimals(2)
+        .suffix(" mm");
+    ui.add(number).labelled_by(label.id)
 }
 
 /// A labelled box that opens a colour picker.
@@ -453,6 +490,61 @@ mod tests {
         harness.run();
         harness.get_by_label("Size: 42 × 42 × 5 mm");
         assert!(harness.query_by_label("Magnet diameter").is_none());
+    }
+
+    #[test]
+    fn only_baseplates_have_screw_holes() {
+        let mut harness = harness(App::default());
+        assert!(harness.query_by_label("Screw holes").is_none());
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        assert!(harness.query_by_label("Screw diameter").is_none());
+        harness.get_by_label("Screw holes").click();
+        harness.run();
+        harness.get_by_label("Size: 42 × 42 × 7.55 mm");
+        assert_eq!(harness.state().part().file_stem(), "baseplate-1x1-screws");
+
+        let head = |harness: &Harness<'_, App>| match harness.state().part() {
+            Part::Baseplate(options) => options.screw.unwrap().countersink_diameter(),
+            Part::Bin(_) => panic!("expected a baseplate"),
+        };
+        type_units(&mut harness, "Head diameter", "5");
+        assert_eq!(head(&harness), 5.5);
+        // A wide screw needs a wider head, but the choice comes back.
+        type_units(&mut harness, "Screw diameter", "5");
+        assert_eq!(head(&harness), 6.5);
+        type_units(&mut harness, "Screw diameter", "3");
+        assert_eq!(head(&harness), 5.5);
+
+        // The floor is as thick as the deeper kind of hole needs.
+        harness.get_by_label("Magnet holes").click();
+        harness.run();
+        harness.get_by_label("Size: 42 × 42 × 8.4 mm");
+        let stem = harness.state().part().file_stem();
+        assert_eq!(stem, "baseplate-1x1-magnets-screws");
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        assert_eq!(harness.state().part().file_stem(), "bin-1x1x3-magnets");
+    }
+
+    #[test]
+    fn the_baseplate_controls_fit_in_the_smallest_window() {
+        let app = App {
+            kind: Kind::Baseplate,
+            magnet_holes: true,
+            screw_holes: true,
+            ..App::default()
+        };
+        let harness = Harness::builder()
+            .with_size([304.0, 468.0])
+            .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+        for name in ["Screw holes", "Send to slicer", "Reset view"] {
+            let rect = harness.get_by_label(name).rect();
+            assert!(
+                rect.right() <= 304.0 && rect.bottom() <= 300.0,
+                "{name} {rect:?}"
+            );
+        }
     }
 
     /// An app with one font, so that tests do not depend on the system.

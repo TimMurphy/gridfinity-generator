@@ -185,6 +185,7 @@ mod tests {
             width: 1,
         },
         magnet: None,
+        screw: None,
     });
 
     #[test]

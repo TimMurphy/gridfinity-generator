@@ -218,6 +218,7 @@ const fn plate(length: u32, width: u32) -> BaseplateOptions {
     BaseplateOptions {
         units: BaseplateUnits { length, width },
         magnet: None,
+        screw: None,
     }
 }
 

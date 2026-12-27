@@ -246,7 +246,7 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet};
+    use gridfinity::{BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Screw};
 
     use super::*;
 
@@ -264,10 +264,11 @@ mod tests {
         })
     }
 
-    fn baseplate(length: u32, width: u32, magnet: Option<Magnet>) -> Part {
+    fn baseplate(length: u32, width: u32, magnet: Option<Magnet>, screw: Option<Screw>) -> Part {
         Part::Baseplate(BaseplateOptions {
             units: BaseplateUnits { length, width },
             magnet,
+            screw,
         })
     }
 
@@ -287,8 +288,8 @@ mod tests {
             bin([23, 1, 2]),
             bin([1, 1, 142]),
             bin([23, 23, 142]),
-            baseplate(23, 23, None),
-            baseplate(23, 23, Some(Magnet::STANDARD)),
+            baseplate(23, 23, None, None),
+            baseplate(23, 23, Some(Magnet::STANDARD), Some(Screw::STANDARD)),
         ] {
             let [x, y, z] = part.outside_size().map(|v| v as f32);
             for (yaw, pitch) in [(0.6, 0.75), (0.0, 0.0), (0.8, 1.57), (2.5, -0.6)] {
