@@ -1,5 +1,4 @@
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -11,6 +10,7 @@ use crate::dialog;
 use crate::part::Part;
 use crate::preview::Preview;
 use crate::save::{Format, save_part};
+use crate::slicer;
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
 /// each way. The library has no upper limit.
@@ -26,8 +26,9 @@ enum Kind {
     Baseplate,
 }
 
-/// The outcome of a save, or `None` if the user cancelled.
-type SaveResult = Option<Result<PathBuf, String>>;
+/// What to tell the user after saving or sending a part, or `None` if they
+/// cancelled.
+type Outcome = Option<Result<String, String>>;
 
 pub struct App {
     /// Whether the window has been asked to maximise since it became visible.
@@ -38,10 +39,11 @@ pub struct App {
     /// Only bins use this.
     stacking_lip: bool,
     preview: Preview,
-    /// Set while the save dialog is open or the file is being written.
-    saving: Option<Receiver<SaveResult>>,
-    last_save: SaveResult,
-    /// Locked while a file is being written.
+    /// Set while a part is being saved or sent, including while the save dialog
+    /// is open.
+    busy: Option<Receiver<Outcome>>,
+    outcome: Outcome,
+    /// Locked while a file is being written or sent.
     writing: Arc<Mutex<()>>,
 }
 
@@ -57,8 +59,8 @@ impl Default for App {
             },
             stacking_lip: true,
             preview: Preview::default(),
-            saving: None,
-            last_save: None,
+            busy: None,
+            outcome: None,
             writing: Arc::default(),
         }
     }
@@ -66,7 +68,7 @@ impl Default for App {
 
 impl App {
     fn show(&mut self, ui: &mut egui::Ui) {
-        self.check_save();
+        self.check_outcome();
 
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.kind, Kind::Bin, "Hollow bin");
@@ -98,18 +100,22 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for format in Format::ALL {
                 let button = egui::Button::new(format!("Save {}…", format.name()));
-                if ui.add_enabled(self.saving.is_none(), button).clicked() {
+                if ui.add_enabled(self.busy.is_none(), button).clicked() {
                     self.start_save(ui.ctx().clone(), format);
                 }
+            }
+            let button = egui::Button::new("Send to slicer");
+            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+                self.start_send(ui.ctx().clone());
             }
             if ui.button("Reset view").clicked() {
                 self.preview.reset_view();
             }
         });
 
-        match &self.last_save {
-            Some(Ok(path)) => {
-                ui.label(format!("Saved {}", path.display()));
+        match &self.outcome {
+            Some(Ok(message)) => {
+                ui.label(message);
             }
             Some(Err(message)) => {
                 ui.colored_label(ui.visuals().error_fg_color, message);
@@ -134,38 +140,58 @@ impl App {
         }
     }
 
-    /// Asks where to save and writes the file on another thread, so the window
-    /// keeps responding while the dialog is open.
+    /// Asks where to save, then writes the file.
     fn start_save(&mut self, ctx: egui::Context, format: Format) {
         let part = self.part();
         let writing = Arc::clone(&self.writing);
-        let (sender, receiver) = channel();
-        self.saving = Some(receiver);
-        self.last_save = None;
-        thread::spawn(move || {
+        self.start(ctx, move || {
             let file_name = format!("{}.{}", part.file_stem(), format.extension());
-            let result = match dialog::ask_where_to_save(&file_name, format) {
+            match dialog::ask_where_to_save(&file_name, format) {
                 Ok(Some(path)) => {
                     let _writing = writing.lock();
-                    Some(save_part(&path, part, format))
+                    let saved = save_part(&path, part, format);
+                    Some(saved.map(|path| format!("Saved {}", path.display())))
                 }
                 Ok(None) => None,
                 Err(message) => Some(Err(message)),
-            };
-            // Sending only fails if the app has closed.
-            let _ = sender.send(result);
+            }
+        });
+    }
+
+    fn start_send(&mut self, ctx: egui::Context) {
+        let part = self.part();
+        let writing = Arc::clone(&self.writing);
+        self.start(ctx, move || {
+            let _writing = writing.lock();
+            let sent = slicer::send(part);
+            Some(sent.map(|()| "Sent to your slicer".to_owned()))
+        });
+    }
+
+    /// Saves or sends a part on another thread, so that the window keeps
+    /// responding.
+    fn start(&mut self, ctx: egui::Context, work: impl FnOnce() -> Outcome + Send + 'static) {
+        let (sender, receiver) = channel();
+        self.busy = Some(receiver);
+        self.outcome = None;
+        thread::spawn(move || {
+            let outcome = work();
+            // This only fails if the app has closed.
+            let _ = sender.send(outcome);
             ctx.request_repaint();
         });
     }
 
-    fn check_save(&mut self) {
-        let Some(receiver) = &self.saving else { return };
-        self.last_save = match receiver.try_recv() {
-            Ok(result) => result,
+    fn check_outcome(&mut self) {
+        let Some(receiver) = &self.busy else { return };
+        self.outcome = match receiver.try_recv() {
+            Ok(outcome) => outcome,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Some(Err("Saving stopped unexpectedly.".to_owned())),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("Saving or sending stopped unexpectedly.".to_owned()))
+            }
         };
-        self.saving = None;
+        self.busy = None;
     }
 }
 
@@ -277,7 +303,7 @@ mod tests {
     #[test]
     fn every_control_fits_in_the_smallest_window() {
         let harness = Harness::builder()
-            .with_size([304.0, 184.0])
+            .with_size([304.0, 384.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
@@ -290,10 +316,12 @@ mod tests {
             harness.get_by_label("Stacking lip"),
             harness.get_by_label("Save STL…"),
             harness.get_by_label("Save 3MF…"),
+            harness.get_by_label("Send to slicer"),
             harness.get_by_label("Reset view"),
         ] {
             let rect = node.rect();
-            assert!(rect.right() <= 304.0 && rect.bottom() <= 184.0, "{rect:?}");
+            // The rest of the height is for the preview.
+            assert!(rect.right() <= 304.0 && rect.bottom() <= 204.0, "{rect:?}");
         }
     }
 
@@ -331,15 +359,15 @@ mod tests {
     fn shows_the_save_result_and_allows_another_save() {
         let (sender, receiver) = channel();
         let app = App {
-            saving: Some(receiver),
+            busy: Some(receiver),
             ..App::default()
         };
         let mut harness = harness(app);
-        assert!(harness.state().saving.is_some());
+        assert!(harness.state().busy.is_some());
 
         sender.send(Some(Err("Disk full".to_owned()))).unwrap();
         harness.run();
         harness.get_by_label("Disk full");
-        assert!(harness.state().saving.is_none());
+        assert!(harness.state().busy.is_none());
     }
 }
