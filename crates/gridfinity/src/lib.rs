@@ -4,10 +4,10 @@
 
 mod foot;
 mod hollow_bin;
-mod loft;
 mod mesh;
 mod stl;
+mod surface;
 
 pub use foot::{FOOT_HEIGHT, FOOT_SIZE, foot};
-pub use hollow_bin::{MIN_BIN_UNITS, UNIT_HEIGHT, WALL_THICKNESS, hollow_bin};
+pub use hollow_bin::{BinUnits, GRID_PITCH, UNIT_HEIGHT, WALL_THICKNESS, hollow_bin};
 pub use mesh::Mesh;

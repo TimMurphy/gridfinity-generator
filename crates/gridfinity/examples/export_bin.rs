@@ -5,7 +5,12 @@ use std::io::{self, BufWriter};
 
 fn main() -> io::Result<()> {
     let path = "bin-1x1x3.stl";
-    gridfinity::hollow_bin(3).write_stl(BufWriter::new(File::create(path)?))?;
+    let units = gridfinity::BinUnits {
+        length: 1,
+        width: 1,
+        height: 3,
+    };
+    gridfinity::hollow_bin(units).write_stl(BufWriter::new(File::create(path)?))?;
     println!("Wrote {path}");
     Ok(())
 }

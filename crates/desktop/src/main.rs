@@ -1,0 +1,28 @@
+//! Desktop app for generating Gridfinity storage parts.
+
+mod app;
+mod dialog;
+mod save;
+mod theme;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    dialog::install_logger();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Gridfinity Generator")
+            .with_maximized(true)
+            .with_inner_size([420.0, 240.0])
+            .with_min_inner_size([320.0, 200.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "gridfinity-generator",
+        options,
+        Box::new(|cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::<app::App>::default())
+        }),
+    )
+}

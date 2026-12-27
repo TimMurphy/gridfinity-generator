@@ -1,0 +1,23 @@
+[package]
+name = "gridfinity-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop app for generating Gridfinity storage parts"
+license = "MIT"
+repository = "https://github.com/TimMurphy/gridfinity-generator"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+gridfinity = { path = "../gridfinity" }
+log = "0.4"
+rfd = "0.18.0"
+
+[dev-dependencies]
+egui_kittest = "0.38.1"
