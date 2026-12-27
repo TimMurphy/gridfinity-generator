@@ -5,3 +5,11 @@ edition = "2024"
 description = "Geometry and mesh export for Gridfinity storage parts"
 license = "MIT"
 repository = "https://github.com/TimMurphy/gridfinity-generator"
+
+[dependencies]
+zip = { version = "9.10.1", default-features = false, features = [
+    "deflate-flate2-zlib-rs",
+] }
+
+[dev-dependencies]
+roxmltree = "0.21.3"

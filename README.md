@@ -2,7 +2,7 @@
 
 A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It will run on Linux first and create STL and 3MF files ready for 3D printing.
 
-**Status:** early days. The Linux desktop app can save a hollow bin as STL, at a length, width and height you choose, with a 3D preview.
+**Status:** early days. The Linux desktop app can save a hollow bin as STL or 3MF, at a length, width and height you choose, with a 3D preview.
 
 See [SPECS.md](SPECS.md) for the design, dimensions, supported platforms and roadmap.
 

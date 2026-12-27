@@ -3,18 +3,20 @@ use std::sync::Mutex;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
+use crate::save::Format;
+
 /// The error logged by the last kind of dialog that the dialog library tried.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
-/// Asks where to save an STL. Returns `None` if the user cancelled, or a
+/// Asks where to save a file. Returns `None` if the user cancelled, or a
 /// message to show the user if the dialog could not be opened.
 ///
 /// Only one dialog may be open at a time.
-pub fn ask_where_to_save(file_name: &str) -> Result<Option<PathBuf>, String> {
+pub fn ask_where_to_save(file_name: &str, format: Format) -> Result<Option<PathBuf>, String> {
     take_error();
     let path = rfd::FileDialog::new()
-        .set_title("Save STL")
-        .add_filter("STL", &["stl"])
+        .set_title(format!("Save {}", format.name()))
+        .add_filter(format.name(), &[format.extension()])
         .set_file_name(file_name)
         .save_file();
     match (path, take_error()) {

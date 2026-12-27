@@ -25,8 +25,8 @@ There will not be a command-line version.
 - Makes hollow bins. It asks for length × width × height in units, using number boxes, and starts at 1 × 1 × 3.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (965.5 mm and 994 mm). They are the app's limits, not the library's.
 - Shows the outside size of the bin.
-- Saves STL through the system's save dialog, and suggests a name such as `bin-1x1x3.stl`.
-- Adds `.stl` to any name that does not end in it. If that file already exists, it shows an error instead of replacing it.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl`.
+- Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written.
 - Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available.
@@ -83,7 +83,8 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 ## Export
 
 - STL files are binary, in millimetres.
-- 3MF is planned.
+- 3MF files hold one object, in millimetres, with its corner at the origin. They are compressed, and slicers do not have to guess the units as they do with STL.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin in both formats as one closed part of the right size.
 
 ## Quality
 
@@ -102,7 +103,7 @@ A bin with an open top and no stacking lip. Length runs along X and width along 
 
 - [x] Linux desktop app: choose a size and save as STL
 - [x] 3D preview in the desktop app
-- [ ] 3MF export
+- [x] 3MF export
 - [x] Hollow 1x1 bins
 - [x] Bins larger than 1x1
 - [ ] Baseplates
