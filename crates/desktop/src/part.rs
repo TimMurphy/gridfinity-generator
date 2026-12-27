@@ -1,9 +1,9 @@
-use gridfinity::{BaseplateUnits, BinUnits, Mesh, baseplate, hollow_bin};
+use gridfinity::{BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, hollow_bin};
 
 /// Something the app can show and save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
-    Bin(BinUnits),
+    Bin(BinOptions),
     Baseplate(BaseplateUnits),
 }
 
@@ -11,14 +11,14 @@ impl Part {
     /// Outside length, width and height in millimetres.
     pub fn outside_size(self) -> [f64; 3] {
         match self {
-            Self::Bin(units) => units.outside_size(),
+            Self::Bin(options) => options.outside_size(),
             Self::Baseplate(units) => units.outside_size(),
         }
     }
 
     pub fn mesh(self) -> Mesh {
         match self {
-            Self::Bin(units) => hollow_bin(units),
+            Self::Bin(options) => hollow_bin(options),
             Self::Baseplate(units) => baseplate(units),
         }
     }
@@ -26,11 +26,15 @@ impl Part {
     /// A name for its file, without an extension.
     pub fn file_stem(self) -> String {
         match self {
-            Self::Bin(BinUnits {
-                length,
-                width,
-                height,
-            }) => format!("bin-{length}x{width}x{height}"),
+            Self::Bin(options) => {
+                let BinUnits {
+                    length,
+                    width,
+                    height,
+                } = options.units;
+                let lip = if options.stacking_lip { "" } else { "-no-lip" };
+                format!("bin-{length}x{width}x{height}{lip}")
+            }
             Self::Baseplate(BaseplateUnits { length, width }) => {
                 format!("baseplate-{length}x{width}")
             }

@@ -101,14 +101,21 @@ fn replace_file(target: &Path, contents: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::BinUnits;
+    use gridfinity::{BinOptions, BinUnits};
 
     use super::*;
 
-    const BIN: Part = Part::Bin(BinUnits {
-        length: 2,
-        width: 1,
-        height: 4,
+    const BIN: Part = Part::Bin(BinOptions {
+        units: BinUnits {
+            length: 2,
+            width: 1,
+            height: 4,
+        },
+        stacking_lip: true,
+    });
+    const OTHER_BIN: Part = Part::Bin(BinOptions {
+        units: BinUnits::MIN,
+        stacking_lip: false,
     });
 
     /// An empty folder that is deleted at the end of the test.
@@ -149,7 +156,7 @@ mod tests {
 
         let before = fs::read(&saved).unwrap();
         assert!(
-            save_part(&typed, Part::Bin(BinUnits::MIN), Format::Stl)
+            save_part(&typed, OTHER_BIN, Format::Stl)
                 .unwrap_err()
                 .contains("already exists")
         );

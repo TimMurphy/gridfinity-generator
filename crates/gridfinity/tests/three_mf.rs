@@ -3,17 +3,20 @@
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
-use gridfinity::{BaseplateUnits, BinUnits, Mesh, baseplate, foot, hollow_bin};
+use gridfinity::{BaseplateUnits, BinOptions, BinUnits, Mesh, baseplate, foot, hollow_bin};
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
 
 const NAMESPACE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02";
 
 fn bin() -> Mesh {
-    hollow_bin(BinUnits {
-        length: 3,
-        width: 2,
-        height: 3,
+    hollow_bin(BinOptions {
+        units: BinUnits {
+            length: 3,
+            width: 2,
+            height: 3,
+        },
+        stacking_lip: true,
     })
 }
 

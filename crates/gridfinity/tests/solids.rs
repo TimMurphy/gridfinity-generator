@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use gridfinity::{
-    BASEPLATE_HEIGHT, BaseplateUnits, BinUnits, FOOT_HEIGHT, FOOT_SIZE, GRID_PITCH, Mesh,
-    UNIT_HEIGHT, WALL_THICKNESS, baseplate, foot, hollow_bin,
+    BASEPLATE_HEIGHT, BaseplateUnits, BinOptions, BinUnits, FOOT_HEIGHT, FOOT_SIZE, GRID_PITCH,
+    Mesh, STACKING_LIP_HEIGHT, UNIT_HEIGHT, WALL_THICKNESS, baseplate, foot, hollow_bin,
 };
 
 type Vector = [f32; 3];
@@ -209,30 +209,48 @@ fn assert_volume(actual: f64, expected: f64) {
     assert!(actual > 0.999 * expected, "{actual} is not near {expected}");
 }
 
-const fn bin(length: u32, width: u32, height: u32) -> BinUnits {
-    BinUnits {
-        length,
-        width,
-        height,
+const fn bin(length: u32, width: u32, height: u32) -> BinOptions {
+    BinOptions {
+        units: BinUnits {
+            length,
+            width,
+            height,
+        },
+        stacking_lip: false,
+    }
+}
+
+const fn bin_with_lip(length: u32, width: u32, height: u32) -> BinOptions {
+    BinOptions {
+        stacking_lip: true,
+        ..bin(length, width, height)
     }
 }
 
 /// One square, a single row each way, and grids with feet that touch no wall.
-const BINS: [BinUnits; 6] = [
+const BINS: [BinOptions; 9] = [
     bin(1, 1, 2),
     bin(1, 1, 3),
     bin(3, 1, 2),
     bin(1, 2, 3),
     bin(2, 2, 2),
     bin(4, 3, 3),
+    bin_with_lip(1, 1, 2),
+    bin_with_lip(1, 2, 3),
+    bin_with_lip(3, 2, 2),
 ];
 
 #[test]
 fn dimensions_match_the_spec() {
     assert_eq!((FOOT_SIZE, FOOT_HEIGHT), (41.5, 4.75));
     assert_eq!((GRID_PITCH, UNIT_HEIGHT, WALL_THICKNESS), (42.0, 7.0, 1.2));
-    assert_eq!(BinUnits::MIN, bin(1, 1, 2));
+    assert_eq!(BinUnits::MIN, bin(1, 1, 2).units);
     assert_eq!(bin(3, 2, 4).outside_size(), [125.5, 83.5, 28.0]);
+    // A 4.4 mm tip, rounded off with a radius of 0.6 mm.
+    assert!((STACKING_LIP_HEIGHT - 3.5515).abs() < 1e-4);
+    let [length, width, height] = bin_with_lip(3, 2, 4).outside_size();
+    assert_eq!((length, width), (125.5, 83.5));
+    assert_eq!(height, 28.0 + STACKING_LIP_HEIGHT);
 }
 
 #[test]
@@ -279,17 +297,58 @@ fn bins_have_the_right_overall_size() {
 
 #[test]
 fn bins_have_the_right_volume() {
-    for units in BINS {
+    for options in BINS {
         // The straight part of each side is the outside less two 3.75 mm corners.
-        let [x, y, height] = units.outside_size();
+        let [x, y, _] = options.outside_size();
         let (x, y) = (x - 7.5, y - 7.5);
         let area = |r: f64| x * y + 2.0 * (x + y) * r + PI * r * r;
 
+        let units = options.units;
+        let height = f64::from(units.height) * 7.0;
         let feet = f64::from(units.length * units.width) * foot_volume();
         let body = (height - 4.75) * area(3.75);
         let cavity = (height - 7.0) * area(2.55);
-        assert_volume(volume(&hollow_bin(units)), feet + body - cavity);
+        let lip = if options.stacking_lip {
+            lip_volume(area)
+        } else {
+            0.0
+        };
+        assert_volume(volume(&hollow_bin(options)), feet + body - cavity + lip);
     }
+}
+
+/// What a lip adds to a plain bin, by adding up thin slices. Heights are from
+/// the top of the plain bin.
+fn lip_volume(area: impl Fn(f64) -> f64) -> f64 {
+    // Half the width of the rounded tip at this height.
+    let tip = |z: f64| (0.36 - (z - 2.9515_f64).powi(2)).max(0.0).sqrt();
+    let outside = |z: f64| match z {
+        ..2.9515 => 3.75,
+        _ => 3.15 + tip(z),
+    };
+    let inside = |z: f64| match z {
+        ..-1.2 => 1.15 + (-1.2 - z),
+        ..0.0 => 1.15,
+        ..0.7 => 1.15 + z,
+        ..2.5 => 1.85,
+        ..3.3757 => 1.85 + (z - 2.5),
+        _ => 3.15 - tip(z),
+    };
+    let slices = 100_000;
+    let (bottom, top) = (-2.6, 3.5515);
+    let slice = (top - bottom) / f64::from(slices);
+    (0..slices)
+        .map(|i| {
+            let z = bottom + (f64::from(i) + 0.5) * slice;
+            // Below the top, the plain bin already has a 1.2 mm wall.
+            let already = if z < 0.0 {
+                area(3.75) - area(2.55)
+            } else {
+                0.0
+            };
+            (area(outside(z)) - area(inside(z)) - already) * slice
+        })
+        .sum()
 }
 
 #[test]
@@ -423,4 +482,15 @@ fn larger_bins_rest_on_the_ridges_of_a_baseplate() {
 #[should_panic(expected = "at least 1x1 units")]
 fn baseplates_must_have_a_socket() {
     baseplate(plate(0, 1));
+}
+
+#[test]
+fn bins_rest_on_the_slopes_of_a_stacking_lip() {
+    for (length, width) in [(1, 1), (2, 2)] {
+        let lower = hollow_bin(bin_with_lip(length, width, 2));
+        let upper = hollow_bin(bin(length, width, 2));
+        // The feet go 0.35 mm below the 14 mm that the lower bin's units add up to.
+        assert!(fits(&upper, &lower, 13.66));
+        assert!(!fits(&upper, &lower, 13.64));
+    }
 }

@@ -1,6 +1,7 @@
 use crate::Mesh;
 use crate::foot::{FOOT_HEIGHT, FOOT_RADIUS, FOOT_SIZE, add_feet};
 use crate::grid::{Facing, GRID_PITCH, Grid};
+use crate::stacking_lip::{STACKING_LIP_HEIGHT, stacking_lip};
 use crate::surface::Surface;
 
 /// Height of one Gridfinity height unit.
@@ -15,7 +16,7 @@ pub struct BinUnits {
     pub length: u32,
     /// Grid squares along Y.
     pub width: u32,
-    /// Total height, including the foot.
+    /// Height, including the foot but not a stacking lip.
     pub height: u32,
 }
 
@@ -26,14 +27,35 @@ impl BinUnits {
         width: 1,
         height: 2,
     };
+}
 
+/// A choice of bin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BinOptions {
+    pub units: BinUnits,
+    /// Adds a rim that holds the feet of a bin stacked on top. It goes above
+    /// the height given by `units`.
+    pub stacking_lip: bool,
+}
+
+impl BinOptions {
     /// Outside length, width and height in millimetres.
     pub fn outside_size(self) -> [f64; 3] {
         let across = |units: u32| f64::from(units - 1) * GRID_PITCH + FOOT_SIZE;
+        let BinUnits {
+            length,
+            width,
+            height,
+        } = self.units;
+        let lip = if self.stacking_lip {
+            STACKING_LIP_HEIGHT
+        } else {
+            0.0
+        };
         [
-            across(self.length),
-            across(self.width),
-            f64::from(self.height) * UNIT_HEIGHT,
+            across(length),
+            across(width),
+            f64::from(height) * UNIT_HEIGHT + lip,
         ]
     }
 }
@@ -46,7 +68,8 @@ impl BinUnits {
 /// # Panics
 ///
 /// Panics if any size is less than in [`BinUnits::MIN`].
-pub fn hollow_bin(units: BinUnits) -> Mesh {
+pub fn hollow_bin(options: BinOptions) -> Mesh {
+    let units = options.units;
     let min = BinUnits::MIN;
     assert!(
         units.length >= min.length && units.width >= min.width && units.height >= min.height,
@@ -61,20 +84,25 @@ pub fn hollow_bin(units: BinUnits) -> Mesh {
     add_feet(&mut surface, grid);
     grid.fill_gaps(&mut surface, FOOT_HEIGHT, FOOT_RADIUS, Facing::Down);
 
-    // Up the outside, across the rim, then down the inside to the floor.
+    // Up the outside, over the rim, then down the inside to the floor.
     let top = f64::from(units.height) * UNIT_HEIGHT;
     let inside = FOOT_RADIUS - WALL_THICKNESS;
-    let rings = [
-        (FOOT_HEIGHT, FOOT_RADIUS),
-        (top, FOOT_RADIUS),
-        (top, inside),
-        (UNIT_HEIGHT, inside),
-    ]
-    .map(|(z, radius)| grid.outer_ring(&mut surface, z, radius));
+    let mut profile = vec![(FOOT_HEIGHT, FOOT_RADIUS)];
+    if options.stacking_lip {
+        profile.extend(stacking_lip(top, inside));
+    } else {
+        profile.extend([(top, FOOT_RADIUS), (top, inside)]);
+    }
+    profile.push((UNIT_HEIGHT, inside));
+
+    let rings: Vec<_> = profile
+        .into_iter()
+        .map(|(z, radius)| grid.outer_ring(&mut surface, z, radius))
+        .collect();
     for pair in rings.windows(2) {
         surface.join(&pair[0], &pair[1]);
     }
-    let [.., floor] = rings;
+    let floor = rings.last().into_iter().flatten().copied();
     surface.fan([0.0, 0.0, UNIT_HEIGHT], floor);
     surface.into_mesh()
 }
