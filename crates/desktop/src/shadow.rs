@@ -147,7 +147,7 @@ impl ShadowForm {
     fn show_item(&mut self, ui: &mut egui::Ui, units: BinUnits) {
         let Some(selected) = self.selected.filter(|&i| i < self.items.len()) else {
             if !self.items.is_empty() {
-                ui.label("Click an item to change it.");
+                ui.label("Click an item, or use the arrow keys in the plan, to change it.");
             }
             return;
         };
@@ -351,11 +351,22 @@ impl ShadowForm {
                 "The part of an item outside the box will be missing.",
             );
         }
-        let (rect, response) =
-            // Not focusable, as items cannot be chosen with the keyboard.
-            ui.allocate_exact_size(ui.available_size(), egui::Sense::CLICK | egui::Sense::DRAG);
+        let (_, rect) = ui.allocate_space(ui.available_size());
+        // Automatic names change with the controls and messages before the plan, which
+        // would take the keyboard away from it.
+        let response = ui.interact(
+            rect,
+            egui::Id::unique("plan"),
+            egui::Sense::click_and_drag(),
+        );
+        self.select_with_keys(ui, &response);
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), "Plan of the items")
+            let count = self.items.len();
+            let selected = self.selected.map(|i| format!("Item {} of {count}", i + 1));
+            egui::WidgetInfo {
+                current_text_value: selected,
+                ..egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), "Plan of the items")
+            }
         });
         let inner = rect.shrink(8.0);
         if !inner.is_positive() {
@@ -387,6 +398,10 @@ impl ShadowForm {
         let plain = visuals.widgets.noninteractive.fg_stroke.color;
         let highlight = visuals.widgets.active.fg_stroke.color;
         let faint = egui::Color32::from_gray(120);
+        if response.has_focus() {
+            let stroke = egui::Stroke::new(2.0, highlight);
+            painter.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+        }
         let line = |points: &[[f64; 2]], width: f32, colour: egui::Color32| {
             let points = points.iter().map(|&p| to_screen(p)).collect();
             painter.add(egui::Shape::closed_line(
@@ -451,6 +466,37 @@ impl ShadowForm {
                 plain,
             );
         }
+    }
+
+    /// Selects the next or last item with the arrow keys, while the plan has the
+    /// keyboard.
+    fn select_with_keys(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        if !response.has_focus() {
+            return;
+        }
+        // These keys would go to another control.
+        let filter = egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        let count = self.items.len();
+        if count == 0 || self.dragging.is_some() {
+            return;
+        }
+        let is_pressed =
+            |keys: [egui::Key; 2]| ui.input(|i| keys.iter().any(|&k| i.key_pressed(k)));
+        let selected = self.selected.filter(|&i| i < count);
+        if is_pressed([egui::Key::ArrowRight, egui::Key::ArrowDown]) {
+            self.selected = Some(selected.map_or(0, |i| (i + 1) % count));
+        } else if is_pressed([egui::Key::ArrowLeft, egui::Key::ArrowUp]) {
+            self.selected = Some(selected.map_or(count - 1, |i| (i + count - 1) % count));
+        } else {
+            return;
+        }
+        // The controls for the item come before the plan.
+        ui.ctx().request_repaint();
     }
 
     /// Works out what has changed in the plan.
@@ -558,7 +604,7 @@ impl ShadowForm {
             } else {
                 (self.selected, self.dragging) = under(start).unzip();
             }
-        } else if response.clicked()
+        } else if response.clicked_by(egui::PointerButton::Primary)
             && let Some(point) = response.interact_pointer_pos()
             && circle_at(point).is_none()
         {

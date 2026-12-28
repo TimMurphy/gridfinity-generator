@@ -80,6 +80,8 @@ pub struct App {
     /// is open.
     busy: Option<Receiver<Outcome>>,
     outcome: Outcome,
+    /// What `outcome` is about.
+    written: Option<(Part, Colours)>,
     /// Locked while a file is being written or sent.
     writing: Arc<Mutex<()>>,
 }
@@ -108,6 +110,7 @@ impl Default for App {
             preview: Preview::default(),
             busy: None,
             outcome: None,
+            written: None,
             writing: Arc::default(),
         }
     }
@@ -291,6 +294,7 @@ impl App {
 
     /// Everything there is to say, which can take up several lines.
     fn show_messages(&mut self, ui: &mut egui::Ui, part: &Part) {
+        self.clear_old_outcome(ui, part);
         match part {
             Part::Bin(options) if options.label_tab.is_some() => {
                 self.label.show_notes(ui, options);
@@ -306,6 +310,20 @@ impl App {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             }
             None => {}
+        }
+    }
+
+    /// Forgets that a part was saved or sent once it has changed. Errors stay, as
+    /// there is still something to do about them.
+    fn clear_old_outcome(&mut self, ui: &egui::Ui, part: &Part) {
+        let is_old = || {
+            let written = self.written.as_ref();
+            written.is_none_or(|(last, colours)| last != part || *colours != self.colours)
+        };
+        // This moves the plan, which must not happen while an item is dragged.
+        let is_dragging = ui.input(|i| i.pointer.any_down());
+        if matches!(self.outcome, Some(Ok(_))) && !is_dragging && is_old() {
+            self.outcome = None;
         }
     }
 
@@ -448,6 +466,7 @@ impl App {
         let (sender, receiver) = channel();
         self.busy = Some(receiver);
         self.outcome = None;
+        self.written = Some((self.part(), self.colours));
         thread::spawn(move || {
             let _repaint = RepaintOnDrop(ctx);
             let sender = sender;
@@ -466,6 +485,14 @@ impl App {
             }
         };
         self.busy = None;
+        // The part can be changed while the save dialog is open.
+        let now = Some((self.part(), self.colours));
+        if self.written != now
+            && let Some(Ok(message)) = &mut self.outcome
+        {
+            message.push_str(", without your latest changes");
+            self.written = now;
+        }
     }
 }
 
@@ -855,7 +882,7 @@ mod tests {
         harness.run();
         assert_eq!(items(&harness).len(), 2);
         assert!(harness.query_by_label("Delete").is_none());
-        harness.get_by_label("Click an item to change it.");
+        harness.get_by_label("Click an item, or use the arrow keys in the plan, to change it.");
     }
 
     #[test]
@@ -1385,6 +1412,103 @@ mod tests {
         assert!(height > 999.9 && height < 1000.0);
         app.kind = Kind::Baseplate;
         assert_eq!(app.part().outside_size(), [966.0, 966.0, 5.0]);
+    }
+
+    /// An app that is saving, and what to finish it with.
+    fn saving() -> (Harness<'static, App>, std::sync::mpsc::Sender<Outcome>) {
+        let (sender, receiver) = channel();
+        let app = App::default();
+        let written = Some((app.part(), app.colours));
+        let app = App {
+            busy: Some(receiver),
+            written,
+            ..app
+        };
+        (harness(app), sender)
+    }
+
+    #[test]
+    fn the_saved_message_goes_when_the_part_changes() {
+        let (mut harness, sender) = saving();
+        sender.send(Some(Ok("Saved bin.stl".to_owned()))).unwrap();
+        harness.run();
+        harness.get_by_label("Reset view").click();
+        harness.run();
+        harness.get_by_label("Saved bin.stl");
+        // Not in the middle of a drag, as it moves what is below it.
+        let preview = harness.get_by_label("3D preview").rect().center();
+        harness.drag_at(preview);
+        harness.run();
+        harness.state_mut().units.length = 2;
+        harness.run();
+        harness.get_by_label("Saved bin.stl");
+        harness.drop_at(preview);
+        harness.run();
+        assert!(harness.query_by_label("Saved bin.stl").is_none());
+        // It does not come back with the old size.
+        harness.state_mut().units.length = 1;
+        harness.run();
+        assert!(harness.query_by_label("Saved bin.stl").is_none());
+    }
+
+    #[test]
+    fn changes_made_while_saving_are_pointed_out() {
+        let (mut harness, sender) = saving();
+        harness.state_mut().colours.body = [255, 0, 0];
+        harness.run();
+        sender.send(Some(Ok("Saved bin.stl".to_owned()))).unwrap();
+        harness.run();
+        harness.get_by_label("Saved bin.stl, without your latest changes");
+        harness.state_mut().units.length = 2;
+        harness.run();
+        assert!(harness.query_by_label_contains("Saved").is_none());
+    }
+
+    #[test]
+    fn items_can_be_selected_with_the_keyboard() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        let selected = |harness: &Harness<'_, App>| {
+            let plan = harness.get_by_label("Plan of the items");
+            assert!(plan.is_focused());
+            plan.value()
+        };
+        // Keys that act on the selected item work from anywhere.
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness).len(), 1);
+        harness.get_by_label("Undo delete").click();
+        harness.run();
+
+        // Tab gets there.
+        for _ in 0..60 {
+            if harness.get_by_label("Plan of the items").is_focused() {
+                break;
+            }
+            harness.key_press(egui::Key::Tab);
+            harness.run();
+        }
+        assert_eq!(selected(&harness).as_deref(), Some("Item 2 of 2"));
+        for (key, expected) in [
+            (egui::Key::ArrowRight, "Item 1 of 2"),
+            (egui::Key::ArrowDown, "Item 2 of 2"),
+            (egui::Key::ArrowLeft, "Item 1 of 2"),
+            (egui::Key::ArrowUp, "Item 2 of 2"),
+        ] {
+            harness.key_press(key);
+            harness.run();
+            assert_eq!(selected(&harness).as_deref(), Some(expected), "{key:?}");
+        }
+        // The plan keeps the keyboard when the controls before it change.
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(selected(&harness), None);
+        harness.get_by_label_contains("use the arrow keys in the plan");
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run();
+        assert_eq!(selected(&harness).as_deref(), Some("Item 1 of 1"));
+        harness.get_by_label("Item length");
     }
 
     #[test]

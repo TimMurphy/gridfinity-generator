@@ -38,7 +38,7 @@ There will not be a command-line version.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
-- Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available.
+- Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available. The message that a part was saved or sent goes away when the part changes. If it was changed before the save finished, the message says so. Errors stay until the next save.
 
 ### Label controls
 
@@ -63,6 +63,7 @@ There will not be a command-line version.
   - An item that reaches the edge of the paper is pointed out, as part of it may be missing.
 - **Add items** puts the chosen items where there is space, and makes the box longer or wider if there is not enough. It never makes the box smaller.
 - A plan of the box, seen from above with the front at the bottom, is next to the 3D preview, or above it in a tall window. Drag an item to move it, and drag the circle on the selected item to turn it. It stops at right angles easily.
+- Items can also be selected with the keyboard: press Tab until the plan has a border, then use the arrow keys to go through them.
 - The selected item has boxes for its length, pocket depth, angle and finger scoop, and buttons to duplicate and delete it. The Delete and Backspace keys delete it too, unless a box is being typed in. Pockets start 10 mm deep, or as deep as the box allows. New items have a finger scoop straight across the middle, which can be switched off.
 - A finger scoop has boxes for its place along and across the item, its length, its width and its angle. In the plan, drag the part of the scoop beside the item to move it, and drag the circle on the scoop to turn it. Drag the square on its end or side to make it longer or wider, which changes both ends or both sides.
 - A finger scoop goes with its item when that is moved or turned, but keeps its own direction in the box.
