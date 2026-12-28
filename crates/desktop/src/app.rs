@@ -10,6 +10,7 @@ use gridfinity::{
 };
 
 use crate::dialog;
+use crate::help::{Help, Topic};
 use crate::label::LabelForm;
 use crate::part::{Colours, Part};
 use crate::preview::{Preview, RepaintOnDrop};
@@ -76,6 +77,7 @@ pub struct App {
     shadow: ShadowForm,
     colours: Colours,
     preview: Preview,
+    help: Help,
     /// Set while a part is being saved or sent, including while the save dialog
     /// is open.
     busy: Option<Receiver<Outcome>>,
@@ -108,6 +110,7 @@ impl Default for App {
             shadow: ShadowForm::default(),
             colours: Colours::default(),
             preview: Preview::default(),
+            help: Help::default(),
             busy: None,
             outcome: None,
             written: None,
@@ -121,6 +124,7 @@ impl App {
         self.check_outcome();
         // Whatever the part, as saving has to wait for the file dialog.
         self.shadow.check_loading();
+        self.help.show(ui.ctx(), self.help_topic());
 
         let space = ui.available_rect_before_wrap();
         // A sidebar has to have space for every control, as it does not scroll.
@@ -133,6 +137,7 @@ impl App {
                 self.save_buttons(ui);
                 self.send_button(ui, egui::Vec2::ZERO);
                 self.reset_button(ui);
+                self.help_button(ui);
             });
             self.show_messages(ui, &part);
             ui.add_space(8.0);
@@ -162,7 +167,10 @@ impl App {
                 ui.label(egui::RichText::new(size_text(&part)).size(18.0))
                     .on_hover_text("Outside length, width and height");
                 let end = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(end, |ui| self.reset_button(ui));
+                ui.with_layout(end, |ui| {
+                    self.help_button(ui);
+                    self.reset_button(ui);
+                });
             });
             self.show_messages(ui, &part);
             self.show_part(ui, &part);
@@ -289,6 +297,21 @@ impl App {
     fn reset_button(&mut self, ui: &mut egui::Ui) {
         if ui.button("Reset view").clicked() {
             self.preview.reset_view();
+        }
+    }
+
+    fn help_button(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Help").on_hover_text("Or press F1").clicked() {
+            self.help.open(self.help_topic());
+        }
+    }
+
+    /// The help to start with, which can be changed there.
+    fn help_topic(&self) -> Topic {
+        match self.kind {
+            Kind::ShadowBox if self.shadow.items_are_placed() => Topic::ShadowBoxes,
+            Kind::ShadowBox => Topic::Photos,
+            Kind::Bin | Kind::Baseplate => Topic::Basics,
         }
     }
 
@@ -1354,6 +1377,7 @@ mod tests {
             harness.get_by_label("Save 3MF…"),
             harness.get_by_label("Send to slicer"),
             harness.get_by_label("Reset view"),
+            harness.get_by_label("Help"),
         ] {
             let rect = node.rect();
             // The rest of the height is for the preview.
@@ -1462,6 +1486,77 @@ mod tests {
         harness.state_mut().units.length = 2;
         harness.run();
         assert!(harness.query_by_label_contains("Saved").is_none());
+    }
+
+    #[test]
+    fn help_opens_where_it_is_useful() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Help").click();
+        harness.run();
+        harness.get_by_label_contains("1. Choose a part.");
+        harness.get_by_label("Mouse and keys").click();
+        harness.run();
+        harness.get_by_label_contains("Number boxes:");
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.query_by_label("Close").is_none());
+
+        let mut harness = shadow_box();
+        harness.key_press(egui::Key::F1);
+        harness.run();
+        harness.get_by_label_contains("4. Check the outlines.");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        harness.key_press(egui::Key::F1);
+        harness.run();
+        harness.get_by_label_contains("Red items");
+        // The items behind it are safe.
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness).len(), 2);
+        harness.key_press(egui::Key::F1);
+        harness.run();
+        assert!(harness.query_by_label("Close").is_none());
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness).len(), 1);
+    }
+
+    #[test]
+    fn holding_f1_opens_the_help_once() {
+        let mut harness = harness(App::default());
+        for _ in 0..4 {
+            // egui works out which of these are repeats, as the key is not let go.
+            harness.event(egui::Event::Key {
+                key: egui::Key::F1,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run();
+            harness.get_by_label("Close");
+        }
+    }
+
+    #[test]
+    fn esc_closes_the_help_when_a_list_was_open() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Label tab").click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Side")
+            .click();
+        harness.run();
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        harness.key_press(egui::Key::F1);
+        harness.run();
+        harness.get_by_label("Close");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.query_by_label("Close").is_none());
     }
 
     #[test]

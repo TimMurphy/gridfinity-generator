@@ -3,6 +3,7 @@
 mod app;
 mod dialog;
 mod fonts;
+mod help;
 mod label;
 mod part;
 mod photo_import;

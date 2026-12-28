@@ -86,6 +86,13 @@ There will not be a command-line version.
 - Slicers installed as Snaps probably cannot read the sent file, as Snaps have no access to hidden folders such as `~/.cache`. Save the part and open it there instead. This has not been tested.
 - Linux only for now.
 
+### Help
+
+- A **Help** button beside **Reset view**, or the F1 key, opens short explanations over the rest of the window. **Close**, Esc, F1 or a click outside closes them.
+- There are five topics: basics, parts, photos, shadow boxes, and mouse and keys. Each fits in the smallest window without scrolling.
+- It opens at the topic that suits the part: photos for an empty shadow box or while a photo is being checked, shadow boxes once there are items, and basics for the rest.
+- The help is part of the app, so it works without an internet connection.
+
 ### 3D preview
 
 - Fills the space beside the controls, or below them in a small window. A shadow box shares it with the plan.
