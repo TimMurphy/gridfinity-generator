@@ -21,13 +21,15 @@ There will not be a command-line version.
 
 - Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
 - Opens maximised, keeping the title bar and close button.
-- Uses one high contrast theme, whatever the system theme is: white on black, with yellow text and outline for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
-- Makes hollow bins, [shadow boxes](#shadow-box) and baseplates, chosen with radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
-- Bins have a **Stacking lip** checkbox, which starts ticked, and **Label tab** and **Scoop** checkboxes, which do not.
-- Ticking **Scoop** shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
-- Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** checkbox of their own, which does not start ticked.
-- Bins and baseplates have a **Magnet holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
-- Baseplates also have a **Screw holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
+- In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending at the bottom. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. Neither scrolls, and every control fits in both. The smallest window is 480 × 508 points. Messages are above the preview.
+- **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
+- Uses one high contrast theme, whatever the system theme is: near-white text on dark blue-grey, with rounded controls. Yellow is for what is chosen or switched on, the text and outline of the control that is hovered or focused, and the outline of a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
+- Makes hollow bins, [shadow boxes](#shadow-box) and baseplates, chosen with a row of buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
+- Bins have a **Stacking lip** switch, which starts on, and **Label tab** and **Scoop** switches, which do not.
+- Switching **Scoop** on shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
+- Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** switch of their own, which starts off.
+- Bins and baseplates have a **Magnet holes** switch, which starts off. Switching it on shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
+- Baseplates also have a **Screw holes** switch, which starts off. Switching it on shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
 - Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
@@ -40,7 +42,7 @@ There will not be a command-line version.
 
 ### Label controls
 
-- Hidden until **Label tab** is ticked: side, position, text, font, bold, italic, underline, size, raised or engraved, text height or depth, and text colour.
+- Hidden until **Label tab** is on: side, position, text, font, bold, italic, underline, size, raised or engraved, text height or depth, and text colour.
 - Position is recessed, top aligned or bottom aligned, starting at recessed. With a stacking lip, the app says that bins cannot stack on the other two.
 - If the text is empty, the tab is plain.
 - The font starts as the system's sans-serif font, as given by `fc-match`. The list has every installed font family and a search box. It is read when first needed. If no fonts are found, the app uses one of its own.
@@ -61,12 +63,13 @@ There will not be a command-line version.
   - An item that reaches the edge of the paper is pointed out, as part of it may be missing.
 - **Add items** puts the chosen items where there is space, and makes the box longer or wider if there is not enough. It never makes the box smaller.
 - A plan of the box, seen from above with the front at the bottom, is next to the 3D preview, or above it in a tall window. Drag an item to move it, and drag the circle on the selected item to turn it. It stops at right angles easily.
-- The selected item has boxes for its length, pocket depth, angle and finger scoop, and buttons to duplicate and remove it. Pockets start 10 mm deep, or as deep as the box allows. New items have a finger scoop straight across the middle, which can be unticked.
+- The selected item has boxes for its length, pocket depth, angle and finger scoop, and buttons to duplicate and delete it. The Delete and Backspace keys delete it too, unless a box is being typed in. Pockets start 10 mm deep, or as deep as the box allows. New items have a finger scoop straight across the middle, which can be switched off.
 - A finger scoop has boxes for its place along and across the item, its length, its width and its angle. In the plan, drag the part of the scoop beside the item to move it, and drag the circle on the scoop to turn it. Drag the square on its end or side to make it longer or wider, which changes both ends or both sides.
 - A finger scoop goes with its item when that is moved or turned, but keeps its own direction in the box.
 - Pointing at a circle or square says what it does.
 - Changing the length makes the whole shape larger or smaller. This corrects thick items, whose tops are nearer to the camera and so look larger than they are.
 - An item that does not fit in the box is shown in red with a warning. The part outside is left out.
+- **Delete all items** empties the box. **Undo delete** puts back what was deleted last, whether that was one item or all of them.
 - Items are not kept when the app closes.
 
 ### Send to slicer
@@ -90,7 +93,7 @@ There will not be a command-line version.
 - Starts with the whole part in view, seen from above and to one side, so that the inside is visible.
 - Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
 - Changing the part or its size fits it in view and keeps the angle. Changing only the label or colours also keeps the zoom.
-- Follows the high contrast theme: a black background, with each face shaded by its direction. In the colours the app starts with, every face of the part has a contrast of at least 3:1 with the background, and so does the text with the top of the tab. Other colours are up to the user.
+- Follows the high contrast theme: a dark background, with each face shaded by its direction. In the colours the app starts with, every face of the part has a contrast of at least 3:1 with the background, and so does the text with the top of the tab. Other colours are up to the user.
 - Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000, and a baseplate with screw holes as well has about 840,000.
 - Edges are smoothed where the graphics driver supports it.
 - Zooming in works like a camera lens, so it never cuts the part open.

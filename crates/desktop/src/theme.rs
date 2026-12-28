@@ -1,48 +1,85 @@
-use eframe::egui::{Color32, Context, Stroke, Theme, Visuals, style::WidgetVisuals};
+use eframe::egui::{
+    Color32, Context, CornerRadius, Frame, Margin, Stroke, Theme, Ui, Visuals, style::WidgetVisuals,
+};
 
-pub const BACKGROUND: Color32 = Color32::BLACK;
-const TEXT: Color32 = Color32::WHITE;
-/// Text and outline of whatever is hovered, focused or pressed. It is not a fill,
-/// as checkboxes and radio buttons have none behind their text.
-const HIGHLIGHT: Color32 = Color32::from_rgb(255, 221, 0);
+/// Behind everything, and behind the part in the preview.
+pub const BACKGROUND: Color32 = Color32::from_rgb(11, 14, 20);
+/// Behind groups of controls.
+const CARD: Color32 = Color32::from_rgb(22, 27, 36);
+/// Behind the text of buttons and boxes.
+const CONTROL: Color32 = Color32::from_rgb(33, 40, 53);
+pub const TEXT: Color32 = Color32::from_rgb(242, 245, 250);
+/// Titles, which matter less than the controls.
+pub const QUIET: Color32 = Color32::from_rgb(176, 188, 206);
+/// Outlines of controls.
+pub const OUTLINE: Color32 = Color32::from_rgb(122, 135, 156);
+/// Outlines that only separate things.
+const FAINT: Color32 = Color32::from_rgb(46, 55, 71);
+/// What is turned on or chosen, and the text and outline of whatever is hovered,
+/// focused or pressed.
+pub const ACCENT: Color32 = Color32::from_rgb(255, 205, 64);
+/// Text on [`ACCENT`].
+pub const ON_ACCENT: Color32 = Color32::from_rgb(20, 16, 4);
 const ERROR: Color32 = Color32::from_rgb(255, 150, 150);
-/// Solid parts of controls that have no text on them.
-const CONTROL: Color32 = Color32::from_gray(120);
 /// Behind selected text.
-const SELECTION: Color32 = Color32::from_rgb(0, 60, 140);
+const SELECTION: Color32 = Color32::from_rgb(0, 50, 120);
+/// Corner radius of controls.
+pub const ROUNDING: u8 = 6;
 
-/// Uses high contrast colours, whatever the system theme is.
+/// Uses these colours whatever the system theme is.
 pub fn apply(ctx: &Context) {
     ctx.set_theme(Theme::Dark);
-    ctx.set_visuals_of(Theme::Dark, high_contrast());
+    ctx.set_visuals_of(Theme::Dark, visuals());
 }
 
-fn high_contrast() -> Visuals {
+/// A rounded box for a group of controls.
+pub fn card() -> Frame {
+    Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, FAINT))
+        .corner_radius(10)
+        .inner_margin(Margin::symmetric(12, 8))
+}
+
+/// A rounded box for a picture.
+pub fn picture_frame() -> Frame {
+    card().fill(BACKGROUND).inner_margin(6)
+}
+
+/// Gives controls more space, for a large window.
+pub fn make_roomy(ui: &mut Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing = [8.0, 5.0].into();
+    spacing.button_padding = [8.0, 3.0].into();
+    spacing.interact_size = [64.0, 24.0].into();
+}
+
+fn visuals() -> Visuals {
     let mut visuals = Visuals::dark();
     visuals.panel_fill = BACKGROUND;
-    visuals.window_fill = BACKGROUND;
-    visuals.extreme_bg_color = BACKGROUND;
-    visuals.window_stroke = Stroke::new(1.5, TEXT);
+    visuals.window_fill = CARD;
+    visuals.extreme_bg_color = CONTROL;
+    visuals.window_stroke = Stroke::new(1.0, OUTLINE);
     visuals.error_fg_color = ERROR;
     visuals.selection.bg_fill = SELECTION;
     // Colours selected text, and the outline of the box being typed in.
-    visuals.selection.stroke = Stroke::new(1.5, HIGHLIGHT);
+    visuals.selection.stroke = Stroke::new(1.5, ACCENT);
 
     let widgets = &mut visuals.widgets;
-    set_colours(&mut widgets.noninteractive, TEXT);
-    set_colours(&mut widgets.inactive, TEXT);
-    set_colours(&mut widgets.open, TEXT);
-    set_colours(&mut widgets.hovered, HIGHLIGHT);
-    set_colours(&mut widgets.active, HIGHLIGHT);
-    widgets.inactive.bg_fill = CONTROL;
+    set_colours(&mut widgets.noninteractive, TEXT, FAINT);
+    set_colours(&mut widgets.inactive, TEXT, OUTLINE);
+    set_colours(&mut widgets.open, TEXT, ACCENT);
+    set_colours(&mut widgets.hovered, ACCENT, ACCENT);
+    set_colours(&mut widgets.active, ACCENT, ACCENT);
     visuals
 }
 
-fn set_colours(widget: &mut WidgetVisuals, colour: Color32) {
-    widget.bg_fill = BACKGROUND;
-    widget.weak_bg_fill = BACKGROUND;
-    widget.bg_stroke = Stroke::new(1.5, colour);
-    widget.fg_stroke = Stroke::new(1.5, colour);
+fn set_colours(widget: &mut WidgetVisuals, text: Color32, outline: Color32) {
+    widget.bg_fill = CONTROL;
+    widget.weak_bg_fill = CONTROL;
+    widget.bg_stroke = Stroke::new(1.0, outline);
+    widget.fg_stroke = Stroke::new(1.5, text);
+    widget.corner_radius = CornerRadius::same(ROUNDING);
 }
 
 #[cfg(test)]
@@ -68,7 +105,7 @@ mod tests {
 
     #[test]
     fn colours_meet_wcag_aaa() {
-        let visuals = high_contrast();
+        let visuals = visuals();
         let widgets = &visuals.widgets;
 
         // Text needs 7:1.
@@ -80,10 +117,17 @@ mod tests {
             &widgets.active,
         ] {
             assert!(contrast(widget.text_color(), widget.weak_bg_fill) >= 7.0);
-            // Checkboxes and radio buttons have no fill behind their text.
-            assert!(contrast(widget.text_color(), visuals.panel_fill) >= 7.0);
+            // Switches have no fill behind their text.
+            for behind in [BACKGROUND, CARD] {
+                assert!(contrast(widget.text_color(), behind) >= 7.0);
+            }
         }
-        assert!(contrast(visuals.error_fg_color, visuals.panel_fill) >= 7.0);
+        for text in [ERROR, QUIET] {
+            for behind in [BACKGROUND, CARD] {
+                assert!(contrast(text, behind) >= 7.0);
+            }
+        }
+        assert!(contrast(ON_ACCENT, ACCENT) >= 7.0);
         assert!(contrast(visuals.selection.stroke.color, visuals.selection.bg_fill) >= 7.0);
 
         // The box being typed in must look different from the others.
@@ -101,7 +145,10 @@ mod tests {
         assert!(contrast(shine, Color32::from_gray(230)) >= 3.0);
 
         // Other parts of controls need 3:1.
-        assert!(contrast(widgets.inactive.bg_fill, visuals.panel_fill) >= 3.0);
-        assert!(contrast(widgets.active.bg_stroke.color, visuals.panel_fill) >= 3.0);
+        for part in [OUTLINE, ACCENT] {
+            for behind in [BACKGROUND, CARD, CONTROL] {
+                assert!(contrast(part, behind) >= 3.0);
+            }
+        }
     }
 }
