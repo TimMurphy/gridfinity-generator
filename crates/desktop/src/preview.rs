@@ -13,6 +13,8 @@ use crate::renderer::{Camera, Renderer, Target, Triangles};
 #[derive(Default)]
 pub struct Preview {
     view: View,
+    /// Where the view starts, and goes back to.
+    start: View,
     /// The last part asked for.
     wanted: Option<Part>,
     shown: Option<Model>,
@@ -99,7 +101,17 @@ impl Preview {
     }
 
     pub fn reset_view(&mut self) {
-        self.view = View::default();
+        self.view = self.start;
+    }
+
+    /// Sets the turn and tilt in degrees that [`Self::reset_view`] goes to.
+    pub fn set_start(&mut self, view: [f64; 2]) {
+        let [yaw, pitch] = view.map(|angle| angle.to_radians() as f32);
+        self.start = View {
+            yaw,
+            pitch,
+            zoom: 1.0,
+        };
     }
 
     pub fn destroy(&mut self, gl: &glow::Context) {

@@ -1,5 +1,7 @@
 //! The controls for the label tab on a bin.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui;
 use gridfinity::{
     BinOptions, Font, LabelTab, SHALLOWEST_TEXT, Side, TabPosition, TabText, TextFit, TextStyle,
@@ -9,169 +11,122 @@ use gridfinity::{
 use crate::fonts::Fonts;
 use crate::widgets::{choices, colour_button, field, is_sidebar, toggles, wide_field};
 
-/// The largest text offered, in millimetres. It is about as much as fits.
-const MAX_SIZE: f64 = 12.0;
+/// The sizes of text offered, in millimetres. The largest is about as much as fits.
+pub const TEXT_SIZES: RangeInclusive<f64> = 1.0..=12.0;
+/// The most characters on a label.
+pub const LONGEST_TEXT: usize = 100;
 
 /// The family's place in the list, and whether it is bold and italic.
 type FontKey = (usize, bool, bool);
 
+/// Everything to choose about a label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelChoices {
+    pub side: Side,
+    pub position: TabPosition,
+    pub text: String,
+    /// The name of a font family, or nothing for the system's sans-serif font.
+    pub font: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underlined: bool,
+    pub size: f64,
+    pub style: TextStyle,
+    /// How far the text stands out or goes in. This can be more than the tab allows.
+    pub depth: f64,
+}
+
+impl Default for LabelChoices {
+    fn default() -> Self {
+        Self {
+            side: Side::Back,
+            position: TabPosition::Recessed,
+            text: String::new(),
+            font: String::new(),
+            bold: false,
+            italic: false,
+            underlined: false,
+            size: 5.0,
+            style: TextStyle::Raised,
+            depth: 0.6,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct LabelForm {
     pub tab: bool,
-    side: Side,
-    position: TabPosition,
-    text: String,
+    pub choices: LabelChoices,
     pub fonts: Fonts,
-    /// Which font in the list is chosen.
-    family: Option<usize>,
-    bold: bool,
-    italic: bool,
-    underlined: bool,
     /// The font last read.
     font: Option<(FontKey, Result<Font, String>)>,
     /// Typed to shorten the list of fonts.
     search: String,
-    size: f64,
-    style: TextStyle,
-    /// How far the text stands out or goes in, as chosen. This can be more than the
-    /// tab allows.
-    depth: f64,
     /// How the text came out for the last bin asked about.
     fit: Option<(BinOptions, TextFit)>,
-}
-
-impl Default for LabelForm {
-    fn default() -> Self {
-        Self {
-            tab: false,
-            side: Side::Back,
-            position: TabPosition::Recessed,
-            text: String::new(),
-            fonts: Fonts::default(),
-            family: None,
-            bold: false,
-            italic: false,
-            underlined: false,
-            font: None,
-            search: String::new(),
-            size: 5.0,
-            style: TextStyle::Raised,
-            depth: 0.6,
-            fit: None,
-        }
-    }
 }
 
 impl LabelForm {
     /// The chosen tab, or `None` if there is none.
     pub fn label_tab(&self, stacking_lip: bool) -> Option<LabelTab> {
+        let choices = &self.choices;
         let text = match &self.font {
             Some((_, Ok(font))) => Some(TabText {
-                text: self.text.trim().to_owned(),
+                text: choices.text.trim().to_owned(),
                 font: font.clone(),
-                size: self.size,
-                underlined: self.underlined,
-                style: self.style,
-                depth: self.depth.min(self.deepest(stacking_lip)),
+                size: choices.size,
+                underlined: choices.underlined,
+                style: choices.style,
+                depth: choices.depth.min(self.deepest(stacking_lip)),
             }),
             _ => None,
         };
         self.tab.then_some(LabelTab {
-            side: self.side,
-            position: self.position,
+            side: choices.side,
+            position: choices.position,
             text: text.filter(|text| !text.text.is_empty()),
         })
     }
 
+    /// Whether there is text that cannot be shown yet.
+    pub fn is_waiting_for_font(&self) -> bool {
+        self.tab && self.font.is_none() && !self.choices.text.trim().is_empty()
+    }
+
     /// The most that the text can stand out or go in.
     fn deepest(&self, stacking_lip: bool) -> f64 {
-        deepest_text(self.position, self.style, stacking_lip)
+        deepest_text(self.choices.position, self.choices.style, stacking_lip)
     }
 
     /// Shows the controls for a tab that has been turned on.
     pub fn show(&mut self, ui: &mut egui::Ui, colour: &mut [u8; 3], stacking_lip: bool) {
-        field(ui, "Side", |ui| {
-            egui::ComboBox::from_id_salt("side")
-                .width(60.0)
-                .selected_text(side_name(self.side))
-                .show_ui(ui, |ui| {
-                    for side in Side::ALL {
-                        ui.selectable_value(&mut self.side, side, side_name(side));
-                    }
-                })
-                .response
-        });
-        field(ui, "Position", |ui| {
-            egui::ComboBox::from_id_salt("position")
-                .width(120.0)
-                .selected_text(position_name(self.position))
-                .show_ui(ui, |ui| {
-                    for position in TabPosition::ALL {
-                        let name = position_name(position);
-                        ui.selectable_value(&mut self.position, position, name);
-                    }
-                })
-                .response
-        })
-        .on_hover_text(position_help(self.position));
-        let width = if is_sidebar(ui) { 290.0 } else { 160.0 };
-        wide_field(ui, "Text", |ui| {
-            let edit = egui::TextEdit::singleline(&mut self.text)
-                .char_limit(100)
-                .align(egui::Align2::LEFT_CENTER)
-                .desired_width(width);
-            ui.add(edit)
-        });
-
-        self.font_box(ui);
-        toggles(
+        let deepest = self.deepest(stacking_lip);
+        let choices = &mut self.choices;
+        side_box(ui, &mut choices.side);
+        position_box(ui, &mut choices.position);
+        text_box(ui, &mut choices.text);
+        font_box(
             ui,
-            &mut [
-                (&mut self.bold, "Bold"),
-                (&mut self.italic, "Italic"),
-                (&mut self.underlined, "Underline"),
-            ],
+            &mut self.fonts,
+            &mut choices.font,
+            &mut self.search,
+            false,
         );
-        let text_styles = [
-            (TextStyle::Raised, "Raised", ""),
-            (TextStyle::Engraved, "Engraved", ""),
-        ];
-        choices(ui, &mut self.style, &text_styles);
-        field(ui, "Size", |ui| {
-            let size = egui::DragValue::new(&mut self.size)
-                .range(1.0..=MAX_SIZE)
-                .speed(0.05)
-                .max_decimals(1)
-                .suffix(" mm");
-            ui.add(size)
-        })
-        .on_hover_text("Height of capital letters");
-
-        let name = match self.style {
+        style_buttons(ui, choices);
+        size_box(ui, &mut choices.size);
+        let name = match choices.style {
             TextStyle::Raised => "Text height",
             TextStyle::Engraved => "Text depth",
         };
-        let deepest = self.deepest(stacking_lip);
-        let mut depth = self.depth.min(deepest);
-        let response = field(ui, name, |ui| {
-            let depth = egui::DragValue::new(&mut depth)
-                .range(SHALLOWEST_TEXT..=deepest)
-                .speed(0.01)
-                .max_decimals(2)
-                .suffix(" mm");
-            ui.add(depth)
-        });
-        // Another style or position must not lose the choice.
-        if response.changed() {
-            self.depth = depth;
-        }
-        response.on_hover_text(format!("Up to {deepest} mm"));
+        depth_box(ui, name, &mut choices.depth, deepest)
+            .on_hover_text(format!("Up to {deepest} mm"));
         colour_button(ui, "Text colour", colour);
         self.load_font();
     }
 
     /// Says what to know about the tab on this bin.
     pub fn show_notes(&mut self, ui: &mut egui::Ui, bin: &BinOptions) {
-        if bin.stacking_lip && self.position != TabPosition::Recessed {
+        if bin.stacking_lip && self.choices.position != TabPosition::Recessed {
             ui.label("Bins cannot stack on this tab. For that, use Recessed.");
         }
         if let Some((_, Err(message))) = &self.font {
@@ -180,56 +135,16 @@ impl LabelForm {
         self.show_fit(ui, bin);
     }
 
-    fn font_box(&mut self, ui: &mut egui::Ui) {
-        let Some(list) = self.fonts.get(ui.ctx()) else {
-            wide_field(ui, "Font", |ui| ui.label("Finding fonts…"));
-            return;
-        };
-        let chosen = self.family.get_or_insert(list.default);
-        let width = if is_sidebar(ui) { 290.0 } else { 160.0 };
-        wide_field(ui, "Font", |ui| {
-            egui::ComboBox::from_id_salt("font")
-                .width(width)
-                .selected_text(&list.families[*chosen].name)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show_ui(ui, |ui| {
-                    let hint =
-                        egui::TextEdit::singleline(&mut self.search).hint_text("Search fonts");
-                    ui.add(hint);
-                    let search = self.search.to_lowercase();
-                    let found: Vec<_> = (0..list.families.len())
-                        .filter(|&i| list.families[i].name.to_lowercase().contains(&search))
-                        .collect();
-                    let height = ui.spacing().interact_size.y;
-                    egui::ScrollArea::vertical().max_height(300.0).show_rows(
-                        ui,
-                        height,
-                        found.len(),
-                        |ui, rows| {
-                            ui.set_min_width(260.0);
-                            for &i in &found[rows] {
-                                let name = &list.families[i].name;
-                                if ui.selectable_label(i == *chosen, name).clicked() {
-                                    *chosen = i;
-                                    self.search.clear();
-                                    ui.close();
-                                }
-                            }
-                        },
-                    );
-                })
-                .response
-        });
-    }
-
     /// Reads the chosen font if it is not the last one read.
     fn load_font(&mut self) {
-        let (Fonts::Ready(list), Some(family)) = (&self.fonts, self.family) else {
+        let Fonts::Ready(list) = &self.fonts else {
             return;
         };
-        let wanted = (family, self.bold, self.italic);
+        let family = list.find(&self.choices.font).unwrap_or(list.default);
+        let (bold, italic) = (self.choices.bold, self.choices.italic);
+        let wanted = (family, bold, italic);
         if self.font.as_ref().is_none_or(|(last, _)| *last != wanted) {
-            let font = list.families[family].load(self.bold, self.italic);
+            let font = list.families[family].load(bold, italic);
             self.font = Some((wanted, font));
         }
     }
@@ -261,8 +176,161 @@ impl LabelForm {
     /// Turns on the tab with a position that has a warning.
     pub fn show_all_for_test(&mut self) {
         self.tab = true;
-        self.position = TabPosition::TopAligned;
+        self.choices.position = TabPosition::TopAligned;
     }
+}
+
+pub fn side_box(ui: &mut egui::Ui, side: &mut Side) {
+    field(ui, "Side", |ui| {
+        egui::ComboBox::from_id_salt("side")
+            .width(60.0)
+            .selected_text(side_name(*side))
+            .show_ui(ui, |ui| {
+                for option in Side::ALL {
+                    ui.selectable_value(side, option, side_name(option));
+                }
+            })
+            .response
+    });
+}
+
+pub fn position_box(ui: &mut egui::Ui, position: &mut TabPosition) {
+    field(ui, "Position", |ui| {
+        egui::ComboBox::from_id_salt("position")
+            .width(120.0)
+            .selected_text(position_name(*position))
+            .show_ui(ui, |ui| {
+                for option in TabPosition::ALL {
+                    ui.selectable_value(position, option, position_name(option));
+                }
+            })
+            .response
+    })
+    .on_hover_text(position_help(*position));
+}
+
+/// Width of the boxes that take up a row.
+fn wide_width(ui: &egui::Ui) -> f32 {
+    if is_sidebar(ui) { 290.0 } else { 160.0 }
+}
+
+pub fn text_box(ui: &mut egui::Ui, text: &mut String) {
+    let width = wide_width(ui);
+    wide_field(ui, "Text", |ui| {
+        let edit = egui::TextEdit::singleline(text)
+            .char_limit(LONGEST_TEXT)
+            .align(egui::Align2::LEFT_CENTER)
+            .desired_width(width);
+        ui.add(edit)
+    });
+}
+
+/// A list of fonts. `font` is the name of a family, or nothing for the system's
+/// font, which `offer_system` puts at the top of the list.
+pub fn font_box(
+    ui: &mut egui::Ui,
+    fonts: &mut Fonts,
+    font: &mut String,
+    search: &mut String,
+    offer_system: bool,
+) {
+    let Some(list) = fonts.get(ui.ctx()) else {
+        wide_field(ui, "Font", |ui| ui.label("Finding fonts…"));
+        return;
+    };
+    let system = &list.families[list.default].name;
+    let found = list.find(font);
+    let shown = match found {
+        Some(i) => list.families[i].name.clone(),
+        None if !offer_system => system.clone(),
+        None if font.is_empty() => format!("System: {system}"),
+        None => format!("{font} (not installed)"),
+    };
+    let chosen = found.or((!offer_system).then_some(list.default));
+    let width = wide_width(ui);
+    wide_field(ui, "Font", |ui| {
+        egui::ComboBox::from_id_salt("font")
+            .width(width)
+            .truncate()
+            .selected_text(shown)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                ui.add(egui::TextEdit::singleline(search).hint_text("Search fonts"));
+                let wanted = search.to_lowercase();
+                if offer_system
+                    && wanted.is_empty()
+                    && ui
+                        .selectable_label(font.is_empty(), format!("System: {system}"))
+                        .clicked()
+                {
+                    font.clear();
+                    ui.close();
+                }
+                let found: Vec<_> = (0..list.families.len())
+                    .filter(|&i| list.families[i].name.to_lowercase().contains(&wanted))
+                    .collect();
+                let height = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical().max_height(300.0).show_rows(
+                    ui,
+                    height,
+                    found.len(),
+                    |ui, rows| {
+                        ui.set_min_width(260.0);
+                        for &i in &found[rows] {
+                            let name = &list.families[i].name;
+                            if ui.selectable_label(Some(i) == chosen, name).clicked() {
+                                font.clone_from(name);
+                                search.clear();
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            })
+            .response
+    });
+}
+
+/// Bold, italic and underline, and raised or engraved.
+pub fn style_buttons(ui: &mut egui::Ui, label: &mut LabelChoices) {
+    toggles(
+        ui,
+        &mut [
+            (&mut label.bold, "Bold"),
+            (&mut label.italic, "Italic"),
+            (&mut label.underlined, "Underline"),
+        ],
+    );
+    let styles = [
+        (TextStyle::Raised, "Raised", ""),
+        (TextStyle::Engraved, "Engraved", ""),
+    ];
+    choices(ui, &mut label.style, &styles);
+}
+
+pub fn size_box(ui: &mut egui::Ui, size: &mut f64) {
+    let number = egui::DragValue::new(size)
+        .range(TEXT_SIZES)
+        .speed(0.05)
+        .max_decimals(1)
+        .suffix(" mm");
+    field(ui, "Size", |ui| ui.add(number)).on_hover_text("Height of capital letters");
+}
+
+/// How far text stands out or goes in. A choice that is more than `deepest` is kept
+/// until it is changed, as another style or position must not lose it.
+pub fn depth_box(ui: &mut egui::Ui, name: &str, chosen: &mut f64, deepest: f64) -> egui::Response {
+    let mut depth = chosen.min(deepest);
+    let number = egui::DragValue::new(&mut depth)
+        .range(SHALLOWEST_TEXT..=deepest)
+        .speed(0.01)
+        .max_decimals(2)
+        .suffix(" mm");
+    let response = field(ui, name, |ui| ui.add(number));
+    if response.changed() {
+        *chosen = depth;
+    }
+    response
 }
 
 fn side_name(side: Side) -> &'static str {

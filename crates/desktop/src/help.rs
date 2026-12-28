@@ -3,15 +3,10 @@
 use eframe::egui::{self, FontSelection, RichText, text::LayoutJob};
 
 use crate::theme;
-use crate::widgets::choices;
+use crate::widgets::{choices, dialog, is_pressed_once};
 
-/// The most width that is easy to read.
-const WIDTH: f32 = 600.0;
 /// Space that every topic gets, so that the buttons stay in place.
 const HEIGHT: f32 = 220.0;
-/// The least space between the help and the edges of the window.
-const MARGIN: f32 = 16.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
     Basics,
@@ -147,6 +142,10 @@ impl Topic {
                     "deletes the selected item. Undo delete puts it back.",
                 ),
                 ("F1:", "opens and closes this help. Esc closes it too."),
+                (
+                    "Ctrl+comma:",
+                    "opens the settings, for what the app starts with.",
+                ),
             ],
         }
     }
@@ -164,7 +163,7 @@ impl Help {
     /// Shows the help over everything else. `topic` is where F1 opens it.
     pub fn show(&mut self, ctx: &egui::Context, topic: Topic) {
         let was_open = self.0.is_some();
-        if ctx.input(|i| i.events.iter().any(is_f1)) {
+        if is_pressed_once(ctx, egui::Modifiers::NONE, egui::Key::F1) {
             self.0 = (!was_open).then_some(topic);
         }
         if !was_open && self.0.is_some() {
@@ -172,20 +171,7 @@ impl Help {
             egui::Popup::close_all(ctx);
         }
         let Some(topic) = &mut self.0 else { return };
-        let modal = egui::Modal::new(egui::Id::unique("help"))
-            .frame(theme::card().inner_margin(MARGIN))
-            .backdrop_color(egui::Color32::from_black_alpha(180));
-        let response = modal.show(ctx, |ui| {
-            let space = ctx.content_rect().width() - 4.0 * MARGIN;
-            ui.set_width(space.min(WIDTH));
-            theme::make_roomy(ui);
-            let is_closed = ui
-                .horizontal(|ui| {
-                    ui.label(RichText::new("Help").size(18.0));
-                    let end = egui::Layout::right_to_left(egui::Align::Center);
-                    ui.with_layout(end, |ui| ui.button("Close").clicked()).inner
-                })
-                .inner;
+        let is_closed = dialog(ctx, "Help", |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 choices(ui, topic, &TOPICS);
@@ -198,26 +184,11 @@ impl Help {
                     ui.label(entry(ui, name, text));
                 }
             });
-            is_closed
         });
-        if response.inner || response.should_close() {
+        if is_closed {
             self.0 = None;
         }
     }
-}
-
-/// Whether F1 went down. Holding it sends more events, which do not count.
-fn is_f1(event: &egui::Event) -> bool {
-    matches!(
-        event,
-        egui::Event::Key {
-            key: egui::Key::F1,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-            ..
-        }
-    )
 }
 
 /// A name with its explanation after it, in one paragraph.

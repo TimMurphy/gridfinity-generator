@@ -20,7 +20,7 @@ There will not be a command-line version.
 ## Desktop app
 
 - Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
-- Opens maximised, keeping the title bar and close button.
+- Opens maximised, keeping the title bar and close button, unless the settings say otherwise.
 - In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending at the bottom. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. Neither scrolls, and every control fits in both. The smallest window is 480 × 508 points. Messages are above the preview.
 - **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
 - Uses one high contrast theme, whatever the system theme is: near-white text on dark blue-grey, with rounded controls. Yellow is for what is chosen or switched on, the text and outline of the control that is hovered or focused, and the outline of a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
@@ -85,6 +85,27 @@ There will not be a command-line version.
 - Gives up with an error if `gio` does not respond within 5 seconds, so that it cannot stop the app from closing.
 - Slicers installed as Snaps probably cannot read the sent file, as Snaps have no access to hidden folders such as `~/.cache`. Save the part and open it there instead. This has not been tested.
 - Linux only for now.
+
+### Settings
+
+- A **Settings** button beside **Help**, or Ctrl+comma, opens the settings over the rest of the window. Every value that the app starts with has a setting. Limits, such as the largest bin, do not.
+- There are four pages:
+
+| Page                | Settings                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| General             | Kind of part, length, width, height, colour, starting view of the preview, opening maximised or else the size of the window                  |
+| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                |
+| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                       |
+| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices |
+
+- Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
+- **Use now** also changes the controls in the window to the settings. Items in a shadow box stay as they are, and a photo that is open changes too.
+- **Copy from window** changes the settings to what the controls in the window are.
+- **Restore original** changes every setting on all pages back to what it is in a new installation.
+- Settings are saved when they are closed, or when the app closes. If that fails, the app says so.
+- They are in `gridfinity-generator/settings.txt` in `$XDG_CONFIG_HOME`, or `~/.config` if that is not set: a text file with a line such as `length = 1` for each setting. Values that make no sense are replaced by the original ones, and the app names them. Closing the settings repairs the file. Numbers outside the limits are moved to the nearest one allowed.
+- The font is kept by name. If it is not installed, the system's sans-serif font is used until it is.
+- The defaults given in the rest of this document are those of a new installation.
 
 ### Help
 

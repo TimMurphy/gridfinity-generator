@@ -97,6 +97,11 @@ pub struct PhotoImport {
     tracing: Option<(Settings, Receiver<Search>)>,
 }
 
+/// The values that the sensitivity can have, in percent.
+pub const SENSITIVITIES: std::ops::RangeInclusive<f64> = 0.0..=100.0;
+/// The papers to choose from, with their names.
+pub const PAPERS: [(Paper, &str, &str); 2] = [(Paper::A4, "A4", ""), (Paper::Letter, "Letter", "")];
+
 /// Choices to keep for the next photo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhotoSettings {
@@ -138,11 +143,10 @@ impl PhotoImport {
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Paper");
-            let papers = [(Paper::A4, "A4", ""), (Paper::Letter, "Letter", "")];
-            choices(ui, &mut self.settings.paper, &papers);
+            choices(ui, &mut self.settings.paper, &PAPERS);
             let label = ui.label("Sensitivity");
             let number = egui::DragValue::new(&mut self.settings.sensitivity)
-                .range(0.0..=100.0)
+                .range(SENSITIVITIES)
                 .max_decimals(0)
                 .suffix("%");
             ui.add(number).labelled_by(label.id).on_hover_text(

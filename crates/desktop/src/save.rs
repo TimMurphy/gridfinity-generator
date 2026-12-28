@@ -83,7 +83,7 @@ pub fn save_part(
 
 /// Writes a new file next to `target`, then moves it into place, so that a
 /// failure part way leaves any existing file as it was.
-fn replace_file(target: &Path, contents: &[u8]) -> io::Result<()> {
+pub fn replace_file(target: &Path, contents: &[u8]) -> io::Result<()> {
     let exists = fs::symlink_metadata(target).is_ok();
     let target = if exists {
         // Replace the file that a link points to, not the link. This fails if

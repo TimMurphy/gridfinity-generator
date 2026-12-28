@@ -1,4 +1,5 @@
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,13 +14,17 @@ use crate::dialog;
 use crate::help::{Help, Topic};
 use crate::label::LabelForm;
 use crate::part::{Colours, Part};
+use crate::photo_import::PhotoSettings;
 use crate::preview::{Preview, RepaintOnDrop};
 use crate::save::{Format, save_part};
+use crate::settings::Settings;
+use crate::settings_dialog::{Action, SettingsDialog};
 use crate::shadow::ShadowForm;
 use crate::slicer;
 use crate::theme;
 use crate::widgets::{
-    choices, colour_button, field, is_sidebar, main_button, section, sidebar, switch,
+    choices, colour_button, field, is_pressed_once, is_sidebar, main_button, section, sidebar,
+    switch,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -40,11 +45,22 @@ const SIDEBAR_WIDTH: f32 = 400.0;
 const BUTTONS_HEIGHT: f32 = 66.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Bin,
     ShadowBox,
     Baseplate,
 }
+
+/// The kinds with their names and hints.
+pub const KINDS: [(Kind, &str, &str); 3] = [
+    (Kind::Bin, "Hollow bin", ""),
+    (
+        Kind::ShadowBox,
+        "Shadow box",
+        "A solid bin with pockets in the shape of your items",
+    ),
+    (Kind::Baseplate, "Baseplate", ""),
+];
 
 /// The name of a size, its value and what it can be.
 type Size<'a> = (&'static str, &'a mut u32, RangeInclusive<u32>);
@@ -78,6 +94,17 @@ pub struct App {
     colours: Colours,
     preview: Preview,
     help: Help,
+    /// What the controls start as.
+    settings: Settings,
+    /// The settings in the file, or `None` if there is something wrong with it.
+    saved_settings: Option<Settings>,
+    /// `None` if there is no place for it.
+    settings_file: Option<PathBuf>,
+    /// Why the settings could not be read or saved.
+    settings_error: Option<String>,
+    /// The settings for photos that were passed on last.
+    photo_settings: PhotoSettings,
+    settings_dialog: SettingsDialog,
     /// Set while a part is being saved or sent, including while the save dialog
     /// is open.
     busy: Option<Receiver<Outcome>>,
@@ -89,55 +116,141 @@ pub struct App {
 }
 
 impl Default for App {
+    /// The app as it is when new. Nothing is read or written.
     fn default() -> Self {
-        Self {
-            maximised: false,
-            kind: Kind::Bin,
-            units: BinUnits {
-                length: 1,
-                width: 1,
-                height: 3,
-            },
-            magnet_holes: false,
-            magnet: Magnet::STANDARD,
-            screw_holes: false,
-            screw: Screw::STANDARD,
-            stacking_lip: true,
-            scoop: false,
-            scoop_radius: 10.0,
-            label: LabelForm::default(),
-            shadow_lip: false,
-            shadow: ShadowForm::default(),
-            colours: Colours::default(),
-            preview: Preview::default(),
-            help: Help::default(),
-            busy: None,
-            outcome: None,
-            written: None,
-            writing: Arc::default(),
-        }
+        Self::new(Settings::default(), None)
     }
 }
 
 impl App {
+    fn new(settings: Settings, file: Option<PathBuf>) -> Self {
+        let mut app = Self {
+            maximised: false,
+            kind: settings.kind,
+            units: settings.units,
+            magnet_holes: settings.magnet_holes,
+            magnet: settings.magnet,
+            screw_holes: settings.screw_holes,
+            screw: settings.screw,
+            stacking_lip: settings.stacking_lip,
+            scoop: settings.scoop,
+            scoop_radius: settings.scoop_radius,
+            label: LabelForm::default(),
+            shadow_lip: settings.shadow_lip,
+            shadow: ShadowForm::default(),
+            colours: settings.colours,
+            preview: Preview::default(),
+            help: Help::default(),
+            saved_settings: Some(settings.clone()),
+            photo_settings: settings.photo,
+            settings,
+            settings_file: file,
+            settings_error: None,
+            settings_dialog: SettingsDialog::default(),
+            busy: None,
+            outcome: None,
+            written: None,
+            writing: Arc::default(),
+        };
+        app.start_from_settings();
+        app.use_settings();
+        app
+    }
+
+    /// The app with the settings in a file.
+    pub fn load(file: Option<PathBuf>) -> Self {
+        let (settings, message) = match &file {
+            Some(file) => Settings::load(file),
+            None => (Settings::default(), None),
+        };
+        let mut app = Self::new(settings, file);
+        if message.is_some() {
+            app.saved_settings = None;
+            app.settings_error = message;
+        }
+        app
+    }
+
+    pub fn opens_maximised(&self) -> bool {
+        self.settings.maximised
+    }
+
+    pub fn window_size(&self) -> [f32; 2] {
+        self.settings.window.map(|v| v as f32)
+    }
+
+    /// Changes the controls to the settings. Items stay.
+    fn use_settings(&mut self) {
+        let settings = self.settings.clone();
+        self.kind = settings.kind;
+        self.units = settings.units;
+        self.colours = settings.colours;
+        self.stacking_lip = settings.stacking_lip;
+        self.label.tab = settings.label_tab;
+        self.scoop = settings.scoop;
+        self.scoop_radius = settings.scoop_radius;
+        self.magnet_holes = settings.magnet_holes;
+        self.magnet = settings.magnet;
+        self.screw_holes = settings.screw_holes;
+        self.screw = settings.screw;
+        self.label.choices = settings.label;
+        self.shadow_lip = settings.shadow_lip;
+        self.shadow.clearance = settings.clearance;
+        self.shadow.use_photo_settings(settings.photo);
+        self.preview.set_start(settings.view);
+        self.preview.reset_view();
+    }
+
+    /// The settings with everything that has a control in the window as it is now.
+    fn current(&self) -> Settings {
+        Settings {
+            kind: self.kind,
+            units: self.units,
+            colours: self.colours,
+            maximised: self.settings.maximised,
+            window: self.settings.window,
+            view: self.settings.view,
+            stacking_lip: self.stacking_lip,
+            label_tab: self.label.tab,
+            scoop: self.scoop,
+            scoop_radius: self.scoop_radius,
+            magnet_holes: self.magnet_holes,
+            magnet: self.magnet,
+            screw_holes: self.screw_holes,
+            screw: self.screw,
+            label: self.label.choices.clone(),
+            shadow_lip: self.shadow_lip,
+            clearance: self.shadow.clearance,
+            new_items: self.settings.new_items,
+            photo: self.shadow.photo_settings,
+        }
+    }
+
     fn show(&mut self, ui: &mut egui::Ui) {
         self.check_outcome();
         // Whatever the part, as saving has to wait for the file dialog.
         self.shadow.check_loading();
         self.help.show(ui.ctx(), self.help_topic());
+        self.show_settings(ui.ctx());
 
         let space = ui.available_rect_before_wrap();
         // A sidebar has to have space for every control, as it does not scroll.
         if space.width() < SIDEBAR_FROM.x || space.height() < SIDEBAR_FROM.y {
             self.show_controls(ui);
             let part = self.part();
-            ui.label(format!("Size: {}", size_text(&part)));
+            ui.horizontal(|ui| {
+                ui.label(format!("Size: {}", size_text(&part)));
+                let end = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(end, |ui| {
+                    self.help_button(ui);
+                    self.settings_button(ui);
+                });
+            });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 self.save_buttons(ui);
                 self.send_button(ui, egui::Vec2::ZERO);
                 self.reset_button(ui);
-                self.help_button(ui);
             });
             self.show_messages(ui, &part);
             ui.add_space(8.0);
@@ -169,6 +282,7 @@ impl App {
                 let end = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
+                    self.settings_button(ui);
                     self.reset_button(ui);
                 });
             });
@@ -179,21 +293,12 @@ impl App {
 
     fn show_controls(&mut self, ui: &mut egui::Ui) {
         let is_sidebar = is_sidebar(ui);
-        let kinds = [
-            (Kind::Bin, "Hollow bin", ""),
-            (
-                Kind::ShadowBox,
-                "Shadow box",
-                "A solid bin with pockets in the shape of your items",
-            ),
-            (Kind::Baseplate, "Baseplate", ""),
-        ];
         if is_sidebar {
-            choices(ui, &mut self.kind, &kinds);
+            choices(ui, &mut self.kind, &KINDS);
             size_card(ui, self.sizes());
         } else {
             ui.horizontal_wrapped(|ui| {
-                choices(ui, &mut self.kind, &kinds);
+                choices(ui, &mut self.kind, &KINDS);
                 colour_button(ui, "Colour", &mut self.colours.body);
             });
             ui.add_space(8.0);
@@ -258,21 +363,23 @@ impl App {
             "Four in each grid square, in the bottom of a bin or the sockets of a baseplate",
         );
         if self.magnet_holes {
-            self.magnet_boxes(ui);
+            magnet_boxes(ui, &mut self.magnet);
         }
         if self.kind == Kind::Baseplate {
             switch(ui, &mut self.screw_holes, "Screw holes").on_hover_text(
                 "One in the middle of each grid square, to screw the baseplate down",
             );
             if self.screw_holes {
-                self.screw_boxes(ui);
+                screw_boxes(ui, &mut self.screw);
             }
         }
     }
 
-    /// Whether a file dialog can be opened, as only one can be at a time.
+    /// Whether a part can be saved or sent. Only one file dialog can be open at a
+    /// time, and a label needs its font.
     fn is_free(&self) -> bool {
-        self.busy.is_none() && !self.shadow.is_loading()
+        let is_waiting = self.kind == Kind::Bin && self.label.is_waiting_for_font();
+        self.busy.is_none() && !self.shadow.is_loading() && !is_waiting
     }
 
     fn save_buttons(&mut self, ui: &mut egui::Ui) {
@@ -300,6 +407,64 @@ impl App {
         }
     }
 
+    fn settings_button(&mut self, ui: &mut egui::Ui) {
+        let button = ui.button("Settings");
+        if button
+            .on_hover_text("What the app starts with. Or press Ctrl+comma")
+            .clicked()
+        {
+            self.settings_dialog.is_open = true;
+        }
+    }
+
+    fn show_settings(&mut self, ctx: &egui::Context) {
+        if is_pressed_once(ctx, egui::Modifiers::COMMAND, egui::Key::Comma)
+            && !self.settings_dialog.is_open
+        {
+            // An open list would stay behind the settings.
+            egui::Popup::close_all(ctx);
+            self.settings_dialog.is_open = true;
+        }
+        let fonts = &mut self.label.fonts;
+        let action = self.settings_dialog.show(ctx, &mut self.settings, fonts);
+        match action {
+            Some(Action::Close) => {}
+            Some(Action::UseNow) => self.use_settings(),
+            Some(Action::CopyControls) => self.settings = self.current(),
+            None => return,
+        }
+        self.start_from_settings();
+        if action != Some(Action::CopyControls) {
+            self.save_settings();
+        }
+    }
+
+    /// Passes on the settings that do not have a control of their own.
+    fn start_from_settings(&mut self) {
+        self.shadow.new_items = self.settings.new_items;
+        self.preview.set_start(self.settings.view);
+        // Otherwise the next photo keeps the choices for the last one.
+        if self.photo_settings != self.settings.photo {
+            self.photo_settings = self.settings.photo;
+            self.shadow.photo_settings = self.settings.photo;
+        }
+    }
+
+    fn save_settings(&mut self) {
+        self.settings_error = None;
+        if self.saved_settings.as_ref() == Some(&self.settings) {
+            return;
+        }
+        let saved = match &self.settings_file {
+            Some(file) => self.settings.save(file),
+            None => Err("Found no folder to keep the settings in.".to_owned()),
+        };
+        match saved {
+            Ok(()) => self.saved_settings = Some(self.settings.clone()),
+            Err(message) => self.settings_error = Some(message),
+        }
+    }
+
     fn help_button(&mut self, ui: &mut egui::Ui) {
         if ui.button("Help").on_hover_text("Or press F1").clicked() {
             self.help.open(self.help_topic());
@@ -324,6 +489,9 @@ impl App {
             }
             Part::ShadowBox(_) => self.shadow.show_error(ui),
             _ => {}
+        }
+        if let Some(message) = &self.settings_error {
+            ui.colored_label(ui.visuals().error_fg_color, message);
         }
         match &self.outcome {
             Some(Ok(message)) => {
@@ -399,35 +567,6 @@ impl App {
             self.scoop_radius = radius;
         }
         response.on_hover_text(format!("Up to {largest:.1} mm in this bin"));
-    }
-
-    fn magnet_boxes(&mut self, ui: &mut egui::Ui) {
-        let magnet = &mut self.magnet;
-        let hint = "The size of the magnet itself. The hole is made a little larger.";
-        for (name, value, range) in [
-            ("Magnet diameter", &mut magnet.diameter, Magnet::DIAMETERS),
-            (
-                "Magnet thickness",
-                &mut magnet.thickness,
-                Magnet::THICKNESSES,
-            ),
-        ] {
-            millimetres_box(ui, name, value, range).on_hover_text(hint);
-        }
-    }
-
-    fn screw_boxes(&mut self, ui: &mut egui::Ui) {
-        let hint = "The size of the screw itself. The hole is made a little larger.";
-        let diameter = &mut self.screw.diameter;
-        millimetres_box(ui, "Screw diameter", diameter, Screw::DIAMETERS).on_hover_text(hint);
-        let heads = self.screw.head_diameters();
-        let mut head = self.screw.head_diameter.max(*heads.start());
-        let response = millimetres_box(ui, "Head diameter", &mut head, heads);
-        // Typing a wider screw must not lose the choice.
-        if response.changed() {
-            self.screw.head_diameter = head;
-        }
-        response.on_hover_text(hint);
     }
 
     fn part(&self) -> Part {
@@ -534,6 +673,34 @@ fn size_card(ui: &mut egui::Ui, sizes: Vec<Size<'_>>) {
     });
 }
 
+pub fn magnet_boxes(ui: &mut egui::Ui, magnet: &mut Magnet) {
+    let hint = "The size of the magnet itself. The hole is made a little larger.";
+    for (name, value, range) in [
+        ("Magnet diameter", &mut magnet.diameter, Magnet::DIAMETERS),
+        (
+            "Magnet thickness",
+            &mut magnet.thickness,
+            Magnet::THICKNESSES,
+        ),
+    ] {
+        millimetres_box(ui, name, value, range).on_hover_text(hint);
+    }
+}
+
+pub fn screw_boxes(ui: &mut egui::Ui, screw: &mut Screw) {
+    let hint = "The size of the screw itself. The hole is made a little larger.";
+    let diameter = &mut screw.diameter;
+    millimetres_box(ui, "Screw diameter", diameter, Screw::DIAMETERS).on_hover_text(hint);
+    let heads = screw.head_diameters();
+    let mut head = screw.head_diameter.max(*heads.start());
+    let response = millimetres_box(ui, "Head diameter", &mut head, heads);
+    // Typing a wider screw must not lose the choice.
+    if response.changed() {
+        screw.head_diameter = head;
+    }
+    response.on_hover_text(hint);
+}
+
 /// The outside size to the nearest hundredth, without zeros on the end.
 fn size_text(part: &Part) -> String {
     let size = part.outside_size();
@@ -565,7 +732,7 @@ impl eframe::App for App {
         // window managers ignore a hidden window's request to start maximised.
         if !self.maximised {
             self.maximised = true;
-            ui.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            ui.send_viewport_cmd(egui::ViewportCommand::Maximized(self.settings.maximised));
         }
 
         egui::CentralPanel::default().show(ui, |ui| self.show(ui));
@@ -575,6 +742,9 @@ impl eframe::App for App {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let Some(gl) = gl {
             self.preview.destroy(gl);
+        }
+        if self.settings_dialog.is_open {
+            self.save_settings();
         }
         // Keep the lock, so that no new write can start while the app closes.
         std::mem::forget(self.writing.lock());
@@ -1378,6 +1548,7 @@ mod tests {
             harness.get_by_label("Send to slicer"),
             harness.get_by_label("Reset view"),
             harness.get_by_label("Help"),
+            harness.get_by_label("Settings"),
         ] {
             let rect = node.rect();
             // The rest of the height is for the preview.
@@ -1486,6 +1657,215 @@ mod tests {
         harness.state_mut().units.length = 2;
         harness.run();
         assert!(harness.query_by_label_contains("Saved").is_none());
+    }
+
+    #[test]
+    fn every_setting_reaches_its_control() {
+        let settings = crate::settings::tests::changed();
+        let mut app = App::new(settings.clone(), None);
+        assert_eq!(app.current(), settings);
+        assert_eq!(app.shadow.new_items, settings.new_items);
+        // The settings that have no control in the window come from the settings.
+        app.settings = Settings::default();
+        let current = app.current();
+        assert_eq!(current.new_items, Settings::default().new_items);
+        assert_eq!(current.label, settings.label);
+        app.use_settings();
+        assert_eq!(app.current(), Settings::default());
+    }
+
+    #[test]
+    fn settings_are_kept_and_used() {
+        let dir = crate::temp_dir::TempDir::new("settings-dialog");
+        let file = dir.0.join("settings.txt");
+        let mut harness = harness(App::load(Some(file.clone())));
+        harness.get_by_label("Settings").click();
+        harness.run();
+        type_units(&mut harness, "Length in units", "4");
+        // Only the settings change until they are used.
+        assert_eq!(harness.state().settings.units.length, 4);
+        assert_eq!(harness.state().units.length, 1);
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.query_by_label("Use now").is_none());
+        assert_eq!(harness.state().units.length, 1);
+        let app = App::load(Some(file.clone()));
+        assert_eq!(app.units.length, 4);
+        assert!(app.settings_error.is_none());
+
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        harness.run();
+        harness.get_by_label("Use now").click();
+        harness.run();
+        assert_eq!(harness.state().units.length, 4);
+        assert!(harness.query_by_label("Use now").is_none());
+
+        harness.state_mut().units.width = 7;
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Copy from window").click();
+        harness.run();
+        assert_eq!(harness.state().settings.units.width, 7);
+        harness.get_by_label("Restore original").click();
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(App::load(Some(file)).settings, Settings::default());
+    }
+
+    #[test]
+    fn settings_that_cannot_be_saved_are_reported() {
+        let dir = crate::temp_dir::TempDir::new("settings-error");
+        // A file where the folder should be.
+        std::fs::write(dir.0.join("folder"), "").unwrap();
+        let mut app = App::new(
+            Settings::default(),
+            Some(dir.0.join("folder").join("settings.txt")),
+        );
+        app.settings.units.length = 2;
+        app.settings_dialog.is_open = true;
+        let mut harness = harness(app);
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.get_by_label_contains("Could not save the settings");
+
+        // The message goes once it works.
+        std::fs::remove_file(dir.0.join("folder")).unwrap();
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.query_by_label_contains("Could not save").is_none());
+        let file = dir.0.join("folder").join("settings.txt");
+        assert_eq!(App::load(Some(file)).units.length, 2);
+    }
+
+    #[test]
+    fn closing_the_settings_repairs_the_file() {
+        let dir = crate::temp_dir::TempDir::new("settings-repair");
+        let file = dir.0.join("settings.txt");
+        std::fs::write(&file, "width = many").unwrap();
+        // Not without a look at them, as this may be a slip in a text editor.
+        eframe::App::on_exit(&mut App::load(Some(file.clone())), None);
+        let mut harness = harness(App::load(Some(file.clone())));
+        harness.get_by_label_contains("could not be read");
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("could not be read")
+                .is_none()
+        );
+        assert!(App::load(Some(file)).settings_error.is_none());
+    }
+
+    #[test]
+    fn photo_settings_reach_photos() {
+        let mut harness = shadow_box();
+        let letter = PhotoSettings {
+            paper: gridfinity::Paper::Letter,
+            sensitivity: 70.0,
+        };
+        harness.state_mut().settings.photo = letter;
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        // The next photo uses them, but not the one that is open.
+        let shadow = &harness.state().shadow;
+        assert_eq!(shadow.photo_settings, letter);
+        assert_eq!(
+            shadow.import_settings_for_test(),
+            Some(PhotoSettings::default())
+        );
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Use now").click();
+        harness.run();
+        let shadow = &harness.state().shadow;
+        assert_eq!(shadow.photo_settings, letter);
+        assert_eq!(shadow.import_settings_for_test(), Some(letter));
+    }
+
+    #[test]
+    fn a_label_waits_for_its_font() {
+        let mut settings = Settings {
+            label_tab: true,
+            ..Settings::default()
+        };
+        settings.label.text = "M3".to_owned();
+        let mut app = App::new(settings, None);
+        assert!(!app.is_free());
+        app.label.tab = false;
+        assert!(app.is_free());
+        app.label.tab = true;
+        app.label.fonts = Fonts::Ready(FontList::built_in());
+        let mut harness = harness(app);
+        harness.run();
+        assert!(harness.state().is_free());
+        let Part::Bin(bin) = harness.state().part() else {
+            panic!("expected a bin");
+        };
+        assert!(bin.label_tab.unwrap().text.is_some());
+    }
+
+    #[test]
+    fn every_setting_fits_in_the_smallest_window() {
+        let mut app = app_with_font();
+        app.settings.maximised = false;
+        app.settings_dialog.is_open = true;
+        let mut harness = harness(app);
+        harness.set_size(SMALLEST_WINDOW);
+        for (page, last) in [
+            ("General", "Window height"),
+            ("Bins and baseplates", "Head diameter"),
+            ("Labels", "Text colour"),
+            ("Shadow boxes", "Photo paper"),
+        ] {
+            harness.get_by_label(page).click();
+            harness.run();
+            let close = harness.get_by_label("Close").rect();
+            let use_now = harness.get_by_label("Use now").rect();
+            let last = harness.get_all_by_label(last).last().unwrap().rect();
+            assert!(close.top() >= 8.0, "{page} {close:?}");
+            assert!(
+                last.bottom() <= use_now.top(),
+                "{page} {last:?} {use_now:?}"
+            );
+            assert!(
+                use_now.bottom() <= SMALLEST_WINDOW.y - 8.0,
+                "{page} {use_now:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_items_use_the_settings() {
+        let mut harness = shadow_box();
+        let settings = &mut harness.state_mut().settings;
+        settings.new_items.depth = 4.0;
+        settings.new_items.finger_scoop = false;
+        settings.new_items.scoop_width = 12.0;
+        settings.new_items.scoop_past = 9.0;
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        let added = items(&harness);
+        assert_eq!(added.len(), 2);
+        for item in &added {
+            assert_eq!((item.depth, item.finger_scoop), (4.0, None));
+        }
+        harness.get_by_label("Finger scoop").click();
+        harness.run();
+        let scoop = items(&harness)[1].finger_scoop.unwrap();
+        assert_eq!(scoop.width, 12.0);
+        // The square is 30 mm wide.
+        assert!((scoop.length - 48.0).abs() < 1.0, "{}", scoop.length);
     }
 
     #[test]
