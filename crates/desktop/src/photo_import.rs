@@ -89,9 +89,11 @@ pub struct PhotoImport {
     pub settings: PhotoSettings,
     corners: Corners,
     dragging: Option<usize>,
-    /// The last shapes found, and those to leave out.
+    /// The last shapes found.
     found: Option<(Settings, Search)>,
-    left_out: Vec<bool>,
+    /// Outlines of items that were clicked, and whether to leave them out. Later
+    /// ones count over earlier ones.
+    left_out: Vec<(Vec<[f64; 2]>, bool)>,
     tracing: Option<(Settings, Receiver<Search>)>,
 }
 
@@ -156,9 +158,7 @@ impl PhotoImport {
         let chosen: Vec<&Shape> = shapes
             .unwrap_or_default()
             .iter()
-            .zip(&self.left_out)
-            .filter(|(_, left_out)| !**left_out)
-            .map(|(shape, _)| shape)
+            .filter(|shape| !self.is_left_out(shape))
             .collect();
         let is_placed = self.placed == [true; 4];
         let warning = if !is_placed {
@@ -194,6 +194,33 @@ impl PhotoImport {
         choice
     }
 
+    /// What was last decided about an item, even if its outline has changed since.
+    fn choice(&self, shape: &Shape) -> Option<bool> {
+        let point = point_inside(&shape.in_photo);
+        let mut choices = self.left_out.iter().rev();
+        choices
+            .find(|(outline, _)| is_inside(point, outline))
+            .map(|(_, left_out)| *left_out)
+    }
+
+    fn is_left_out(&self, shape: &Shape) -> bool {
+        self.choice(shape).unwrap_or(false)
+    }
+
+    /// Follows the items that were clicked as their outlines change. The older
+    /// outlines stay, for items that are not found at the moment.
+    fn keep_choices(&mut self) {
+        let found = self.found.as_ref().and_then(|(_, found)| found.as_ref());
+        let shapes = found.map(|found| found.shapes.as_slice());
+        let choices: Vec<_> = shapes
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|shape| Some((shape.in_photo.clone(), self.choice(shape)?)))
+            .collect();
+        self.left_out.retain(|old| !choices.contains(old));
+        self.left_out.extend(choices);
+    }
+
     fn wanted(&self) -> Settings {
         Settings {
             corners: self.corners,
@@ -211,23 +238,8 @@ impl PhotoImport {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => None,
             };
-            // An item that was left out stays out, even if its outline has changed.
-            let last = self.found.take().and_then(|(_, found)| found);
-            let last = last.iter().flat_map(|found| &found.shapes);
-            let left_out: Vec<_> = last
-                .zip(&self.left_out)
-                .filter(|(_, left_out)| **left_out)
-                .map(|(shape, _)| shape.in_photo.clone())
-                .collect();
-            let is_left_out = |shape: &Shape| {
-                let count = shape.in_photo.len() as f64;
-                let sum = |axis: usize| shape.in_photo.iter().map(|p| p[axis]).sum::<f64>();
-                let middle = [sum(0) / count, sum(1) / count];
-                left_out.iter().any(|outline| is_inside(middle, outline))
-            };
-            let shapes = found.iter().flat_map(|found| &found.shapes);
-            self.left_out = shapes.map(is_left_out).collect();
             self.found = Some((*settings, found));
+            self.keep_choices();
             self.aligned_texture = None;
             self.tracing = None;
         }
@@ -320,27 +332,38 @@ impl PhotoImport {
             .clicked()
             .then(|| response.interact_pointer_pos())
             .flatten();
-        for (shape, left_out) in shapes.unwrap_or_default().iter().zip(&mut self.left_out) {
+        let mut toggled = None;
+        for shape in shapes.unwrap_or_default().iter() {
             let line = if is_aligned {
                 &shape.in_aligned
             } else {
                 &shape.in_photo
             };
             let is_clicked = clicked.is_some_and(|p| is_inside(to_photo(p), line));
-            *left_out ^= is_clicked;
+            if is_clicked {
+                toggled = Some((shape.in_photo.clone(), !self.is_left_out(shape)));
+            }
             let line: Vec<_> = line.iter().map(|&p| to_screen(p)).collect();
-            let colour = if *left_out { LEFT_OUT } else { CHOSEN };
+            let colour = if self.is_left_out(shape) != is_clicked {
+                LEFT_OUT
+            } else {
+                CHOSEN
+            };
             draw_line(&painter, &line, colour, 2.0);
         }
-        if is_aligned {
-            return;
-        }
         let corners = self.corners.map(to_screen);
-        draw_line(&painter, &corners, PAPER, 1.5);
-        for corner in corners {
-            for (width, colour) in [(5.0, egui::Color32::BLACK), (2.0, PAPER)] {
-                painter.circle_stroke(corner, RADIUS, egui::Stroke::new(width, colour));
+        if !is_aligned {
+            draw_line(&painter, &corners, PAPER, 1.5);
+            for corner in corners {
+                for (width, colour) in [(5.0, egui::Color32::BLACK), (2.0, PAPER)] {
+                    painter.circle_stroke(corner, RADIUS, egui::Stroke::new(width, colour));
+                }
             }
+        }
+        if let Some(choice) = toggled {
+            self.left_out.push(choice);
+            // The controls come before the photo.
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -365,6 +388,24 @@ pub fn is_inside([x, y]: [f64; 2], outline: &[[f64; 2]]) -> bool {
         (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
     });
     crossings.count() % 2 == 1
+}
+
+/// A point well inside an outline, whatever its shape.
+fn point_inside(outline: &[[f64; 2]]) -> [f64; 2] {
+    let heights = || outline.iter().map(|p| p[1]);
+    let y = (heights().fold(f64::MAX, f64::min) + heights().fold(f64::MIN, f64::max)) / 2.0;
+    let ends = (0..outline.len()).filter_map(|i| {
+        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+        let crosses = (a[1] > y) != (b[1] > y);
+        crosses.then(|| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
+    });
+    let mut ends: Vec<f64> = ends.collect();
+    ends.sort_by(f64::total_cmp);
+    // The middle of the widest part at half its height.
+    let parts = ends.as_chunks::<2>().0.iter().copied();
+    let widest = parts.max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])));
+    let [left, right] = widest.unwrap_or_default();
+    [(left + right) / 2.0, y]
 }
 
 #[cfg(test)]
@@ -439,11 +480,29 @@ pub mod tests {
         panic!("the items were not found in time");
     }
 
+    fn left_out(harness: &Harness<'_, Screen>) -> Vec<bool> {
+        let import = &harness.state().import;
+        let found = import.found.as_ref().and_then(|(_, found)| found.as_ref());
+        let shapes = &found.unwrap().shapes;
+        shapes
+            .iter()
+            .map(|shape| import.is_left_out(shape))
+            .collect()
+    }
+
+    fn toggle(harness: &mut Harness<'_, Screen>, i: usize) {
+        let left_out = left_out(harness)[i];
+        let import = &mut harness.state_mut().import;
+        let found = import.found.as_ref().and_then(|(_, found)| found.as_ref());
+        let outline = found.unwrap().shapes[i].in_photo.clone();
+        import.left_out.push((outline, !left_out));
+    }
+
     #[test]
     fn items_can_be_left_out() {
         let mut harness = harness(loaded());
         harness.get_by_label("2 items. Click any to leave them out.");
-        harness.state_mut().import.left_out[1] = true;
+        toggle(&mut harness, 1);
         harness.run();
         harness.get_by_label("1 item. Click it to leave it out.");
         harness.get_by_label("Add items").click();
@@ -471,22 +530,89 @@ pub mod tests {
         // The middle of the square, at four pixels for each millimetre of paper.
         assert!(harness.state().import.align);
         click(&mut harness, [215.0 * 4.0, 115.0 * 4.0], [1188.0, 840.0]);
-        assert_eq!(harness.state().import.left_out, [false, true]);
+        assert_eq!(left_out(&harness), [false, true]);
         // The same place in the whole photo, at two.
         harness.state_mut().import.align = false;
         harness.run();
         let square = [(215.0 + 26.0) * 2.0, (115.0 + 25.0) * 2.0];
         click(&mut harness, square, [700.0, 520.0]);
-        assert_eq!(harness.state().import.left_out, [false, false]);
+        assert_eq!(left_out(&harness), [false, false]);
     }
 
     #[test]
     fn items_stay_left_out_when_looking_again() {
         let mut harness = harness(loaded());
-        harness.state_mut().import.left_out[0] = true;
+        toggle(&mut harness, 0);
         harness.state_mut().import.settings.sensitivity = 60.0;
         wait(&mut harness);
-        assert_eq!(harness.state().import.left_out, [true, false]);
+        assert_eq!(left_out(&harness), [true, false]);
+
+        // Even when there was nothing to find for a while.
+        let corners = harness.state().import.corners;
+        harness.state_mut().import.corners = [corners[0]; 4];
+        wait(&mut harness);
+        assert!(matches!(harness.state().import.found, Some((_, None))));
+        harness.state_mut().import.corners = corners;
+        wait(&mut harness);
+        assert_eq!(left_out(&harness), [true, false]);
+        toggle(&mut harness, 0);
+        assert_eq!(left_out(&harness), [false, false]);
+    }
+
+    #[test]
+    fn choices_follow_items_that_change() {
+        let bar = |left: f64, right: f64| Shape {
+            outline: Vec::new(),
+            in_photo: vec![[left, 0.0], [right, 0.0], [right, 9.0], [left, 9.0]],
+            in_aligned: Vec::new(),
+            cut_off: false,
+        };
+        let mut import = PhotoImport::new(loaded(), PhotoSettings::default());
+        let settings = import.wanted();
+        let aligned = Arc::clone(&import.photo);
+        let find = |import: &mut PhotoImport, shapes: &[Shape]| {
+            let (shapes, aligned) = (shapes.to_vec(), Arc::clone(&aligned));
+            import.found = Some((settings, Some(Found { shapes, aligned })));
+            import.keep_choices();
+        };
+        // It grows until its middle is outside the first outline.
+        import.left_out.push((bar(0.0, 40.0).in_photo, true));
+        for right in [40.0, 70.0, 100.0] {
+            find(&mut import, &[bar(0.0, right)]);
+            assert!(import.is_left_out(&bar(0.0, right)), "{right}");
+        }
+        // Only one half is found, and is put back.
+        find(&mut import, &[bar(0.0, 48.0)]);
+        import.left_out.push((bar(0.0, 48.0).in_photo, false));
+        find(&mut import, &[bar(0.0, 48.0), bar(52.0, 100.0)]);
+        assert!(!import.is_left_out(&bar(0.0, 48.0)));
+        assert!(import.is_left_out(&bar(52.0, 100.0)));
+    }
+
+    #[test]
+    fn a_point_inside_is_found_for_any_shape() {
+        let l = [
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 5.0],
+            [5.0, 5.0],
+            [5.0, 40.0],
+            [0.0, 40.0],
+        ];
+        let u = [
+            [0.0, 0.0],
+            [5.0, 0.0],
+            [5.0, 30.0],
+            [40.0, 30.0],
+            [40.0, 0.0],
+            [48.0, 0.0],
+            [48.0, 35.0],
+            [0.0, 35.0],
+        ];
+        for outline in [l.as_slice(), &u] {
+            let point = point_inside(outline);
+            assert!(is_inside(point, outline), "{point:?}");
+        }
     }
 
     #[test]

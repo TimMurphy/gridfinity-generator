@@ -53,13 +53,19 @@ const FOCAL_LENGTH: f64 = 0.75;
 /// How much of the paper has to be inside its four corners. This is a little under 1
 /// for bent edges, but less than for paper with a corner covered.
 const FOUR_SIDED: f64 = 0.975;
+/// How far off the shape of a sheet can seem, as a logarithm, at a steep angle or with
+/// a zoomed lens. Half a sheet taken for a whole one makes every item the wrong size,
+/// so this is generous.
+const SHEET_STRETCH: f64 = 0.35;
+/// The most other bright areas that may be parts of the paper.
+const MOST_PARTS: usize = 6;
 /// Samples of the paper along each millimetre.
 const RESOLUTION: f64 = 4.0;
 /// Ignored round the edge of the paper, in millimetres. The edge may be bent or
 /// its corners a little out.
 const BORDER: f64 = 3.0;
-/// How far to look for the full colour of an item from its edge, in samples. This is
-/// also the most that a pale edge of an item can be left out.
+/// How far to look for the full colour of an item and of the paper from the edge
+/// between them, in samples.
 const EDGE_REACH: usize = 3;
 /// The smallest shape to look for, in square millimetres.
 const SMALLEST: f64 = 25.0;
@@ -131,7 +137,8 @@ impl Photo {
         }
         areas.sort_by_key(|area| std::cmp::Reverse(area.len()));
         let largest = areas.first()?;
-        let corners = self.corners_of(largest)?;
+        let outside = self.outside(largest);
+        let corners = four_corners(&outside)?;
 
         let whole = (self.width * self.height) as f64;
         let size = area(&corners);
@@ -141,24 +148,42 @@ impl Photo {
         if size < 0.05 * whole || size > 0.97 * whole || corners.iter().any(is_at_edge) {
             return None;
         }
-        // A dark item right across the paper leaves two areas that both have four
-        // corners, and so does the paper that they are part of.
-        let is_large = |area: &&Vec<usize>| 20 * area.len() > largest.len();
-        let parts: Vec<usize> = areas
+        // Dark items right across the paper leave parts that have four corners, and so
+        // do some of them together. Other sheets in line with this one can as well, so
+        // this is only certain if they are nowhere near the shape of a sheet.
+        let others = areas[1..]
             .iter()
-            .take_while(is_large)
-            .flatten()
-            .copied()
+            .take_while(|other| 20 * other.len() > largest.len());
+        let others: Vec<Contour> = others
+            .take(MOST_PARTS)
+            .map(|other| self.outside(other))
             .collect();
-        let is_part = parts.len() > largest.len()
-            && self
-                .corners_of(&parts)
-                .is_some_and(|around| area(&around) > 1.1 * size);
+        let is_part = (1..1 << others.len()).any(|chosen: usize| {
+            let mut points = outside.clone();
+            for (i, other) in others.iter().enumerate() {
+                if chosen >> i & 1 == 1 {
+                    points.extend(other);
+                }
+            }
+            four_corners(&hull(points)).is_some_and(|around| {
+                area(&around) > 1.1 * size && self.stretch(around) < SHEET_STRETCH
+            })
+        });
         (!is_part).then(|| in_order(corners))
     }
 
-    /// The corners of an area, given as places in `pixels`, if it has four.
-    fn corners_of(&self, pixels: &[usize]) -> Option<Corners> {
+    /// How far four corners are from those of any sheet of paper, or 0 if they fit.
+    fn stretch(&self, corners: Corners) -> f64 {
+        let sheets = [Paper::A4, Paper::Letter].map(|paper| Sheet::new(self, corners, paper));
+        let stretches = sheets
+            .iter()
+            .flatten()
+            .map(|sheet| sheet.view.stretch(self));
+        stretches.fold(f64::INFINITY, f64::min)
+    }
+
+    /// The line round an area, given as places in `pixels`, without any bays.
+    fn outside(&self, pixels: &[usize]) -> Contour {
         // Only the ends of each row can be corners.
         let mut rows: HashMap<usize, [usize; 2]> = HashMap::new();
         for at in pixels {
@@ -170,9 +195,7 @@ impl Photo {
             // Pixels are squares, and these are their outside corners.
             [(left, y), (right + 1, y), (left, y + 1), (right + 1, y + 1)]
         });
-        let outside = hull(points.map(|(x, y)| [x as f64, y as f64]).collect());
-        let corners = largest_quadrilateral(&outside)?;
-        (area(&corners) > FOUR_SIDED * area(&outside)).then_some(corners)
+        hull(points.map(|(x, y)| [x as f64, y as f64]).collect())
     }
 
     /// The paper on its own, straight and seen from right above. Returns `None` if
@@ -216,16 +239,7 @@ impl Photo {
             }
         }
 
-        // The edge of an item is blurred, and goes half way between the colours on
-        // both sides of it. For a dark item that is well above the threshold.
-        let mut darkest = contrast.clone();
-        combine(&mut darkest, columns, rows, EDGE_REACH, |near| {
-            near.iter().copied().fold(0.0, f32::max)
-        });
-        for (value, darkest) in contrast.iter_mut().zip(darkest) {
-            *value *= threshold / (darkest / 2.0).max(threshold);
-        }
-
+        let contrast = with_sharp_edges(&contrast, columns, rows, threshold);
         let mut lines: Vec<(f64, Contour)> = level_lines(&contrast, columns, rows, threshold)
             .into_iter()
             .map(|line| simplify(&line.iter().map(|p| p.map(|v| v / RESOLUTION)).collect()))
@@ -386,6 +400,45 @@ fn solve<const N: usize, const M: usize>(mut rows: [[f64; M]; N]) -> Option<[f64
     Some(std::array::from_fn(|i| rows[i][N] / rows[i][i]))
 }
 
+/// Changes the contrast so that it crosses the threshold at the edges of items. An
+/// edge is blurred, and goes half way between the paper and the item. For a dark item
+/// that is well above the threshold.
+fn with_sharp_edges(contrast: &[f32], columns: usize, rows: usize, threshold: f32) -> Vec<f32> {
+    let at = |x: f32, y: f32| {
+        let column = (x.round().max(0.0) as usize).min(columns - 1);
+        let row = (y.round().max(0.0) as usize).min(rows - 1);
+        contrast[row * columns + column]
+    };
+    let sharpened = |i: usize| {
+        let value = contrast[i];
+        let (x, y) = ((i % columns) as f32, (i / columns) as f32);
+        // Straight across the edge, so that it cannot be between two colours of the
+        // same item.
+        let across = at(x + 1.0, y) - at(x - 1.0, y);
+        let down = at(x, y + 1.0) - at(x, y - 1.0);
+        let slope = across.hypot(down);
+        if slope == 0.0 {
+            return value;
+        }
+        let step = |i: usize| {
+            let step = i as f32 / slope;
+            [step * across, step * down]
+        };
+        let steps = || (1..=EDGE_REACH).map(step);
+        let palest = steps()
+            .map(|[dx, dy]| at(x - dx, y - dy))
+            .fold(value, f32::min);
+        let darkest = steps()
+            .map(|[dx, dy]| at(x + dx, y + dy))
+            .fold(value, f32::max);
+        if palest >= threshold {
+            return value;
+        }
+        value * threshold / (darkest / 2.0).max(threshold)
+    };
+    (0..contrast.len()).map(sharpened).collect()
+}
+
 /// How different each sample is from the paper, from 0 to 1. The light on the
 /// paper may change smoothly from one side to another.
 fn contrast_with_paper(samples: &[[f32; 3]], columns: usize, rows: usize) -> Vec<f32> {
@@ -462,27 +515,14 @@ fn contrast_with_paper(samples: &[[f32; 3]], columns: usize, rows: usize) -> Vec
 
 /// Averages each value with its neighbours.
 fn blur(values: &mut [f32], columns: usize, rows: usize) {
-    combine(values, columns, rows, 1, |near| {
-        near.iter().sum::<f32>() / near.len() as f32
-    });
-}
-
-/// Replaces each value with a combination of those up to `reach` away, first along
-/// the rows and then along the columns.
-fn combine(
-    values: &mut [f32],
-    columns: usize,
-    rows: usize,
-    reach: usize,
-    with: impl Fn(&[f32]) -> f32,
-) {
+    const REACH: usize = 1;
     let mut line = Vec::new();
     let mut along = |start: usize, step: usize, count: usize| {
         line.clear();
         line.extend((0..count).map(|i| values[start + i * step]));
         for i in 0..count {
-            let near = &line[i.saturating_sub(reach)..(i + reach + 1).min(count)];
-            values[start + i * step] = with(near);
+            let near = &line[i.saturating_sub(REACH)..(i + REACH + 1).min(count)];
+            values[start + i * step] = near.iter().sum::<f32>() / near.len() as f32;
         }
     };
     for row in 0..rows {
@@ -829,6 +869,12 @@ fn largest_quadrilateral(outline: &Contour) -> Option<Corners> {
         }
     }
     best.map(|(_, corners)| corners)
+}
+
+/// The corners of an outline without bays, if it has four.
+fn four_corners(outside: &Contour) -> Option<Corners> {
+    let corners = largest_quadrilateral(outside)?;
+    (area(&corners) > FOUR_SIDED * area(outside)).then_some(corners)
 }
 
 /// Puts corners in order from the top left, clockwise as seen in the photo.

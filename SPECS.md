@@ -58,7 +58,7 @@ There will not be a command-line version.
 - Photos can be JPEG, PNG or WebP. They are turned the right way up, and made smaller if they are over 2,048 pixels on the longer side. HEIC, which iPhones use by default, is not supported: convert those photos first, or set the camera to "Most Compatible".
 - The photo is shown with a line round every item found. Once the paper is found, the photo is aligned: only the paper is shown, straight and as if seen from right above.
   - If the paper was not found, the whole photo is shown instead, with circles to drag to the corners of the paper. Items can be added once all four have been moved.
-  - **Sensitivity** finds paler items when it is higher, and leaves out more of the shadows when it is lower. It starts at 50%. Items that were left out by hand stay left out when this or the paper changes.
+  - **Sensitivity** finds paler items when it is higher, and leaves out more of the shadows when it is lower. It starts at 50%. Items that were left out by hand stay left out when this or the paper changes, even if they were not found for a while.
   - Clicking an item leaves it out, or puts it back.
   - An item that reaches the edge of the paper is pointed out, as part of it may be missing.
 - **Add items** puts the chosen items where there is space, and makes the box longer or wider if there is not enough. It never makes the box smaller.
@@ -229,10 +229,10 @@ A solid bin with a pocket in the shape of each item. The outside is the same as 
 ### Shapes from photos
 
 - The paper is the largest bright area, if it has four corners. It has to be on a surface that is darker or more colourful than it is.
-- Paper with a covered corner, with an edge outside the photo, or with a dark item right across it is not found, rather than found with the wrong size.
+- Paper with a covered corner, with an edge outside the photo, or with a dark item right across it is not found, rather than found with the wrong size. Two sheets side by side look like one with something across it, so they are not found either.
 - The photo is flattened with the corners of the paper, at 4 samples for each millimetre. Whether the paper is upright or on its side is worked out from its corners, for a camera with about the field of view of a phone. This is right even when a steep angle makes the longer side look shorter.
 - Items are whatever is darker than the paper in any of red, green or blue. The paper may be brighter on one side than the other, and an item may cover most of it.
-- The edge of an item is half way between its own colour and that of the paper, so dark and pale items come out the same size.
+- The edge of an item is half way between its own colour and that of the paper, so dark and pale items come out about the same size. Items with several colours stay in one piece. This means that a dark shadow touching an item counts as part of it, unless the sensitivity is lower, and that dark items less than about 1 mm apart can be joined.
 - Holes in items are filled in. Anything under 25 mm² is ignored, as is the outer 3 mm of the paper.
 - Each item is turned so that its longest straight part, which may be up to 0.2 mm from a straight line, is along X or Y, and its longer side is along X. If that part is under a quarter of the size of the item, as for round items, the smallest rectangle round the item is used instead.
 - In made-up photos taken at an angle, with noise and uneven light, items come out within 0.4 mm of their real size. This has not been tested with real photos.

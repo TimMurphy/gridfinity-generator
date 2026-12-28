@@ -341,6 +341,85 @@ fn the_size_does_not_depend_on_the_colour() {
     }
 }
 
+#[test]
+fn an_item_with_two_colours_stays_whole() {
+    let scenes: [Scene; 3] = [
+        // A dark handle on a steel shaft, and the other way round.
+        |p| is_bar(p).then(|| if p[0] < 140.0 { [30.0; 3] } else { [165.0; 3] }),
+        |p| is_bar(p).then(|| if p[0] < 140.0 { [165.0; 3] } else { [30.0; 3] }),
+        // A dark stripe.
+        |p| {
+            is_bar(p).then(|| {
+                if (140.0..145.0).contains(&p[0]) {
+                    [30.0; 3]
+                } else {
+                    [165.0; 3]
+                }
+            })
+        },
+    ];
+    for scene in scenes {
+        let photo = photo(&SEEN, Paper::A4.size(), scene);
+        let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+        assert_eq!(shapes.len(), 1);
+        assert_near(size(&shapes[0]), [100.0, 20.0], 0.25);
+        // The edge of a pale part beside a dark one is up to 0.25 mm inside.
+        assert_near([area(&shapes[0].outline)], [2000.0], 50.0);
+    }
+    // A thin shaft does not come off its handle.
+    let photo = photo(&SEEN, Paper::A4.size(), |[x, y]| {
+        let half = if x < 140.0 { 10.0 } else { 1.0 };
+        let is_item = (100.0..200.0).contains(&x) && (y - 100.0).abs() < half;
+        is_item.then_some(if x < 140.0 { [30.0; 3] } else { [140.0; 3] })
+    });
+    let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+    assert_eq!(shapes.len(), 1);
+    assert_near(size(&shapes[0]), [100.0, 20.0], 0.5);
+}
+
+/// White rectangles on a dark table, given as left, top, right and bottom.
+fn sheets(places: &[[usize; 4]]) -> Photo {
+    let is_white = |x: usize, y: usize| {
+        let is_in = |&[left, top, right, bottom]: &[usize; 4]| {
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        };
+        places.iter().any(is_in)
+    };
+    let pixels = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)));
+    let pixels = pixels.map(|(x, y)| if is_white(x, y) { [235; 3] } else { [60; 3] });
+    Photo::new(SIZE[0], SIZE[1], pixels.collect()).unwrap()
+}
+
+#[test]
+fn other_bright_things_do_not_confuse_the_paper() {
+    // Two sheets end to end, and something small.
+    let places = [
+        [50, 150, 750, 645],
+        [800, 150, 1498, 645],
+        [900, 800, 1100, 950],
+    ];
+    let found = sheets(&places).find_paper();
+    let expected = [[50.0, 150.0], [750.0, 150.0], [750.0, 645.0], [50.0, 645.0]];
+    for (found, expected) in found.unwrap().into_iter().zip(expected) {
+        assert_near(found, expected, 1.0);
+    }
+    // One sheet with two rulers across it, whose middle has the shape of a sheet.
+    let strips = [
+        [100, 100, 340, 940],
+        [380, 100, 980, 940],
+        [1020, 100, 1288, 940],
+    ];
+    assert_eq!(sheets(&strips).find_paper(), None);
+    // One sheet with a ruler across it, alone and with something else on the table.
+    let halves = [[100, 100, 600, 948], [700, 100, 1300, 948]];
+    assert_eq!(sheets(&halves).find_paper(), None);
+    let [left, right] = halves;
+    assert_eq!(
+        sheets(&[left, right, [1400, 1000, 1550, 1150]]).find_paper(),
+        None
+    );
+}
+
 fn is_bar([x, y]: [f64; 2]) -> bool {
     (100.0..200.0).contains(&x) && (90.0..110.0).contains(&y)
 }
