@@ -344,10 +344,11 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 | macOS   | x86-64 and Apple's | `.zip` with one app for both |
 
 - The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later.
+- Each file has a `licences` folder with the licences of the app, of every library in it and of Rust's own library. The list is made for each release, and a library with a licence that is not in [about.toml](.github/licences/about.toml) stops it.
 - The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
 - The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
 - **Send to slicer** does not work on Windows and macOS yet, and says so when it is used.
-- Pull requests that change the release build the files as well, but do not publish them.
+- Pull requests that change the release or the libraries build the files as well, but do not publish them.
 
 ## Quality
 

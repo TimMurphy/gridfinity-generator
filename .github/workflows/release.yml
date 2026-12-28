@@ -13,6 +13,9 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/release-notes.md
+      - .github/licences/**
+      # Other libraries can have other licences, or fail to build somewhere.
+      - Cargo.lock
 
 permissions:
   contents: read
@@ -66,9 +69,41 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  licences:
+    name: Collect the licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TOOL: cargo-about-0.9.3-x86_64-unknown-linux-musl
+      TOOL_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install cargo-about
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfLO --retry 3 "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$TOOL.tar.gz"
+          echo "$TOOL_SHA256  $TOOL.tar.gz" | sha256sum --check
+          tar -xzf "$TOOL.tar.gz"
+      # Fails if a library has a licence that is not in about.toml.
+      - name: List the licences of the libraries
+        run: |
+          "$RUNNER_TEMP/$TOOL/cargo-about" generate --locked --fail \
+            --config .github/licences/about.toml \
+            --manifest-path crates/desktop/Cargo.toml \
+            --output-file LIBRARY-LICENCES.txt \
+            .github/licences/about.hbs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: licences
+          path: LIBRARY-LICENCES.txt
+          if-no-files-found: error
+          retention-days: 7
+
   build:
     name: Build for ${{ matrix.name }}
-    needs: version
+    needs: [version, licences]
     strategy:
       matrix:
         include:
@@ -105,13 +140,23 @@ jobs:
             cargo build --release --locked --package gridfinity-desktop --target "$target"
           done
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+          path: licences
+      - name: Add the other licences
+        run: |
+          cp LICENSE licences/LICENSE.txt
+          # Rust's own library is part of every program.
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" licences/RUST-LICENCES.html
+
       - name: Pack for Linux
         if: matrix.name == 'Linux'
         run: |
           name=gridfinity-generator-$VERSION-linux-x86_64
           mkdir -p "$name" dist
           cp "target/$TARGETS/release/gridfinity-desktop" "$name/gridfinity-generator"
-          cp LICENSE README.md "$name"
+          cp -r README.md licences "$name"
           tar -czf "dist/$name.tar.gz" "$name"
       - name: Pack for Windows
         if: matrix.name == 'Windows'
@@ -119,7 +164,7 @@ jobs:
           name=gridfinity-generator-$VERSION-windows-x86_64
           mkdir -p "$name" dist
           cp "target/$TARGETS/release/gridfinity-desktop.exe" "$name/gridfinity-generator.exe"
-          cp LICENSE README.md "$name"
+          cp -r README.md licences "$name"
           7z a "dist/$name.zip" "$name"
       - name: Pack for macOS
         if: matrix.name == 'macOS'
@@ -129,7 +174,7 @@ jobs:
           # One program for both kinds of processor.
           lipo -create -output "$app/Contents/MacOS/gridfinity-generator" \
             target/{aarch64,x86_64}-apple-darwin/release/gridfinity-desktop
-          cp LICENSE "$app/Contents/Resources"
+          cp -r licences "$app/Contents/Resources"
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -155,7 +200,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}
+          name: app-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -176,6 +221,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
+          pattern: app-*
           path: dist
           merge-multiple: true
       - name: Publish

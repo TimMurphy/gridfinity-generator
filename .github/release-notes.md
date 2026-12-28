@@ -17,4 +17,4 @@ There is no installer. Unpack the file and run the program in it.
 
 **Send to slicer** only works on Linux for now. On Windows and macOS, save the part and open the file in your slicer.
 
-`SHA256SUMS` has the checksums of the files.
+The licences of the app and of the libraries in it are in the `licences` folder. On macOS that is inside the app, in `Contents/Resources`. `SHA256SUMS` has the checksums of the files.

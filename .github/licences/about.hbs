@@ -1,0 +1,14 @@
+Gridfinity Generator uses the libraries below. Each licence is followed by the
+libraries that it is for. Those of Rust's own library are in RUST-LICENCES.html.
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}
