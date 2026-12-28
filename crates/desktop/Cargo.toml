@@ -1,6 +1,6 @@
 [package]
 name = "gridfinity-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Desktop app for generating Gridfinity storage parts"
 license = "MIT"
@@ -24,6 +24,13 @@ image = { version = "0.25.10", default-features = false, features = [
 ] }
 log = "0.4"
 rfd = "0.18.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 egui_kittest = "0.38.1"

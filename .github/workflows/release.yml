@@ -1,0 +1,301 @@
+name: Release
+
+# Started by hand, with the version to release. Pull requests that change the
+# release only build the files, to show that it still works.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, the same as in Cargo.toml
+        required: true
+        default: 0.0.1
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/release-notes.md
+      - .github/licences/**
+      # Other libraries can have other licences, or fail to build somewhere.
+      - Cargo.lock
+      # This has a version for each system.
+      - crates/desktop/src/slicer.rs
+      - crates/desktop/src/slicer/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare with Cargo.toml
+        id: version
+        env:
+          WANTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "gridfinity-desktop").version')
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            if [[ $GITHUB_REF != refs/heads/main ]]; then
+              echo "::error::Releases are made from main, not from $GITHUB_REF_NAME."
+              exit 1
+            fi
+            if [[ $WANTED != "$version" ]]; then
+              echo "::error::Cargo.toml has version $version. Change it there first, and merge that."
+              exit 1
+            fi
+            # Empty if there is no such tag. Any other error stops the release.
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" \
+              --jq ".[] | select(.ref == \"refs/tags/v$version\").ref")
+            if [[ -n $tag ]]; then
+              echo "::error::Version $version has been released already."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  licences:
+    name: Collect the licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TOOL: cargo-about-0.9.3-x86_64-unknown-linux-musl
+      TOOL_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install cargo-about
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfLO --retry 3 "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$TOOL.tar.gz"
+          echo "$TOOL_SHA256  $TOOL.tar.gz" | sha256sum --check
+          tar -xzf "$TOOL.tar.gz"
+      # Fails if a library has a licence that is not in about.toml.
+      - name: List the licences of the libraries
+        run: |
+          "$RUNNER_TEMP/$TOOL/cargo-about" generate --locked --fail \
+            --config .github/licences/about.toml \
+            --manifest-path crates/desktop/Cargo.toml \
+            --output-file LIBRARY-LICENCES.txt \
+            .github/licences/about.hbs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: licences
+          path: LIBRARY-LICENCES.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # CI only tests on Linux.
+  test:
+    name: Test on ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+          - name: macOS
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      # Stands in for a slicer, and copies the file that it is given.
+      - name: Register an app for 3MF files on Windows
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          $copy = Join-Path $env:RUNNER_TEMP "sent.3mf"
+          $classes = "HKCU:\Software\Classes"
+          New-Item -Path "$classes\.3mf" -Value "Test.Slicer" -Force
+          New-Item -Path "$classes\Test.Slicer\shell\open\command" -Force `
+            -Value "cmd.exe /c copy /y `"%1`" `"$copy`""
+          "TEST_SLICER_OUTPUT=$copy" >> $env:GITHUB_ENV
+      - name: Register an app for 3MF files on macOS
+        if: matrix.name == 'macOS'
+        run: |
+          copy="$RUNNER_TEMP/sent.3mf"
+          app="$RUNNER_TEMP/TestSlicer.app"
+          osacompile -o "$app" \
+            -e 'on open theFiles' \
+            -e "do shell script \"cp \" & quoted form of POSIX path of (item 1 of theFiles) & \" '$copy'\"" \
+            -e 'end open'
+          plutil -replace CFBundleIdentifier -string io.github.timmurphy.test-slicer "$app/Contents/Info.plist"
+          plutil -replace CFBundleDocumentTypes -json \
+            '[{"CFBundleTypeExtensions": ["3mf"], "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Owner"}]' \
+            "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          echo "TEST_SLICER_OUTPUT=$copy" >> "$GITHUB_ENV"
+      - name: Send to the registered app
+        run: cargo test --locked --package gridfinity-desktop -- --ignored --exact slicer::tests::sends_to_the_registered_app
+
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: [version, licences]
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu there is, as programs do not run on systems with an
+          # older C library than the one they were built with.
+          - name: Linux
+            runner: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+          - name: Windows
+            runner: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: macOS
+            runner: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGETS: ${{ matrix.targets }}
+      # The oldest macOS for Apple's own processors.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Without this, the program needs Microsoft's Visual C++ runtime, which not
+      # every PC has.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for target in $TARGETS; do rustup target add "$target"; done
+      - name: Compile
+        run: |
+          for target in $TARGETS; do
+            cargo build --release --locked --package gridfinity-desktop --target "$target"
+          done
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+          path: licences
+      - name: Add the other licences
+        run: |
+          cp LICENSE licences/LICENSE.txt
+          # Rust's own library is part of every program.
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" licences/RUST-LICENCES.html
+
+      - name: Pack for Linux
+        if: matrix.name == 'Linux'
+        run: |
+          name=gridfinity-generator-$VERSION-linux-x86_64
+          mkdir -p "$name" dist
+          cp "target/$TARGETS/release/gridfinity-desktop" "$name/gridfinity-generator"
+          cp -r README.md licences "$name"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - name: Pack for Windows
+        if: matrix.name == 'Windows'
+        run: |
+          name=gridfinity-generator-$VERSION-windows-x86_64
+          if grep -qi 'vcruntime140' "target/$TARGETS/release/gridfinity-desktop.exe"; then
+            echo "::error::The program needs the Visual C++ runtime."
+            exit 1
+          fi
+          mkdir -p "$name" dist
+          cp "target/$TARGETS/release/gridfinity-desktop.exe" "$name/gridfinity-generator.exe"
+          cp -r README.md licences "$name"
+          7z a "dist/$name.zip" "$name"
+      - name: Pack for macOS
+        if: matrix.name == 'macOS'
+        run: |
+          app="Gridfinity Generator.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+          # One program for both kinds of processor.
+          lipo -create -output "$app/Contents/MacOS/gridfinity-generator" \
+            target/{aarch64,x86_64}-apple-darwin/release/gridfinity-desktop
+          cp -r licences "$app/Contents/Resources"
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Gridfinity Generator</string>
+            <key>CFBundleIdentifier</key><string>io.github.timmurphy.gridfinity-generator</string>
+            <key>CFBundleExecutable</key><string>gridfinity-generator</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>CFBundleVersion</key><string>$VERSION</string>
+            <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+          # Not by a known developer, but Apple's processors refuse programs that
+          # are not signed at all.
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" "dist/gridfinity-generator-$VERSION-macos-universal.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish the release
+    if: github.event_name == 'workflow_dispatch'
+    needs: [version, test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum gridfinity-generator-* > SHA256SUMS && cat SHA256SUMS)
+          sed "s/VERSION/$VERSION/g" .github/release-notes.md > notes.md
+          # GitHub adds the merged pull requests after the notes.
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Gridfinity Generator $VERSION" \
+            --notes-file notes.md \
+            --generate-notes

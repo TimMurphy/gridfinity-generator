@@ -11,8 +11,8 @@ What Gridfinity Generator does, and the decisions behind it. See the [README](RE
 
 | Platform              | Plan                      |
 | --------------------- | ------------------------- |
-| Linux                 | First version             |
-| Windows and macOS     | Likely later              |
+| Linux                 | Released and tested       |
+| Windows and macOS     | Released but not tested   |
 | WebAssembly (browser) | Possible, but less likely |
 
 There will not be a command-line version.
@@ -79,12 +79,12 @@ There will not be a command-line version.
 - To use another slicer, change the system's default app for 3MF files.
 - If no app is registered for 3MF files, it says so. It does not fall back to an archive manager, which could open them because they are also ZIP files.
 - Always sends 3MF, as its units are certain.
-- Looks up and starts the slicer with `gio`, which is part of GLib. The slicer keeps running when the app closes.
+- On Linux it looks up and starts the slicer with `gio`, which is part of GLib. On macOS it uses the `open` command, and on Windows it does the same as double-clicking the file. The slicer keeps running when the app closes.
+- If no app is registered, Windows may ask which one to use instead.
 - The slicer decides whether to open a new window or use one that is already open.
-- Sent files go in `~/.cache/gridfinity-generator/sent`, which Flatpak slicers can read. Each one gets its own folder, so sending a part again never replaces a file that was changed in the slicer. Files older than a week are deleted at the next send, unless they have been changed.
-- Gives up with an error if `gio` does not respond within 5 seconds, so that it cannot stop the app from closing.
+- Sent files go in `gridfinity-generator/sent` in the system's cache folder: `~/.cache` on Linux, which Flatpak slicers can read, `~/Library/Caches` on macOS and `%LOCALAPPDATA%` on Windows. Each one gets its own folder, so sending a part again never replaces a file that was changed in the slicer. Files older than a week are deleted at the next send, unless they have been changed.
+- Waits at most 5 seconds for the system each time, so that it cannot stop the app from closing. After that, Linux gives an error. Windows and macOS may still be starting a large slicer, so there it counts as sent.
 - Slicers installed as Snaps probably cannot read the sent file, as Snaps have no access to hidden folders such as `~/.cache`. Save the part and open it there instead. This has not been tested.
-- Linux only for now.
 
 ### Settings
 
@@ -330,6 +330,25 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
 - OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes, and for a 4 × 2 × 3 shadow box with overlapping pockets.
+
+## Releases
+
+- The first version is 0.0.1. The app and the library share one version, in `Cargo.toml`.
+- A release is started by hand on GitHub, with its version. It stops if that is not the version in `Cargo.toml`, if it has been released already, or if it is not made from `main`.
+- Each release has a tag such as `v0.0.1`, checksums and one file for each system:
+
+| System  | Processor          | File                         |
+| ------- | ------------------ | ---------------------------- |
+| Linux   | x86-64             | `.tar.gz` with the program   |
+| Windows | x86-64             | `.zip` with the program      |
+| macOS   | x86-64 and Apple's | `.zip` with one app for both |
+
+- The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later. The Windows version does not need the Visual C++ runtime to be installed.
+- Each file has a `licences` folder with the licences of the app, of every library in it and of Rust's own library. The list is made for each release, and a library with a licence that is not in [about.toml](.github/licences/about.toml) stops it.
+- The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
+- The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
+- Before a release, all tests also run on Windows and macOS. There, a stand-in for a slicer is registered for 3MF files, to check that **Send to slicer** opens it with the file.
+- Pull requests that change the release or the libraries build the files as well, but do not publish them.
 
 ## Quality
 

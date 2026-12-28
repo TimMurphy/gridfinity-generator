@@ -3,18 +3,24 @@
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::part::{Colours, Part};
 use crate::save::{Format, save_part};
 
+#[cfg_attr(windows, path = "slicer/windows.rs")]
+#[cfg_attr(target_os = "macos", path = "slicer/macos.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos")), path = "slicer/gio.rs")]
+mod system;
+
+const NO_SLICER: &str = "No slicer is registered for 3MF files. Set yours as the default app \
+                         for them, or save the part and open it there.";
+
 /// How long to keep files that were sent, as a slicer may read one again.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// How long to wait for each `gio` command. They normally take a moment, but
-/// closing the app waits for them.
+/// How long to wait for the system each time. It normally takes a moment, but
+/// closing the app waits for it.
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 /// Writes a part to the app's cache folder and opens it in the registered
@@ -25,79 +31,20 @@ pub fn send(part: &Part, colours: Colours) -> Result<(), String> {
     let folder = folder.join("gridfinity-generator").join("sent");
     let file = write_part(&folder, part, colours, SystemTime::now())?;
 
-    // A 3MF file is also a ZIP file, so without a slicer it would open in an
-    // archive manager.
-    let slicer = default_app(&content_type(&file)?)?;
-    if slicer.is_none() || slicer == default_app("application/zip")? {
-        return Err(
-            "No slicer is registered for 3MF files. Set yours as the default app \
-             for them, or save the part and open it there."
-                .to_owned(),
-        );
-    }
-
-    // This returns once the slicer has started. The slicer shares its output, so
-    // that is thrown away to keep it out of this app's terminal.
-    let mut command = Command::new("gio");
-    command.arg("open").arg(file).stdout(Stdio::null());
-    // Pressing Ctrl+C in this app's terminal must not close the slicer.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let status = run(&mut command, TIME_LIMIT)?.status;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("Could not open the slicer: gio failed ({status})."))
-    }
+    system::open(&file)
 }
 
-/// The type that the desktop gives a file, which decides the app that opens it.
-fn content_type(file: &Path) -> Result<String, String> {
-    let mut command = Command::new("gio");
-    command.args(["info", "--attributes=standard::content-type"]);
-    let output = read(command.arg(file))?;
-    value_of(&output, "standard::content-type")
-        .ok_or_else(|| "Could not open the slicer: the file's type is not known.".to_owned())
-}
-
-/// The desktop entry of the app that opens a type of file.
-fn default_app(mime: &str) -> Result<Option<String>, String> {
-    let output = read(Command::new("gio").args(["mime", mime]))?;
-    Ok(value_of(&output, "Default application for"))
-}
-
-/// The end of the line that starts with `name`, after a colon and a space.
-fn value_of(output: &str, name: &str) -> Option<String> {
-    let mut lines = output.lines().map(str::trim);
-    let line = lines.find(|line| line.starts_with(name))?;
-    line.rsplit_once(": ").map(|(_, value)| value.to_owned())
-}
-
-/// What a command prints, in English.
-fn read(command: &mut Command) -> Result<String, String> {
-    command.env("LC_ALL", "C").stdout(Stdio::piped());
-    let output = run(command, TIME_LIMIT)?;
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Runs a command that prints little, and stops it if it takes too long.
-fn run(command: &mut Command, limit: Duration) -> Result<Output, String> {
-    let failed = |error| format!("Could not open the slicer: could not run gio: {error}");
-    let mut child = command
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(failed)?;
-    let start = Instant::now();
-    while child.try_wait().map_err(failed)?.is_none() {
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Could not open the slicer: gio did not respond.".to_owned());
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    child.wait_with_output().map_err(failed)
+/// Opens a file on another thread, and stops waiting after a while. The system may
+/// still be starting a large slicer or asking the user something then, so that is
+/// not a failure.
+#[cfg(any(windows, target_os = "macos", test))]
+fn open_within(
+    limit: Duration,
+    open: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(open()));
+    receiver.recv_timeout(limit).unwrap_or(Ok(()))
 }
 
 /// Writes a part as 3MF in a new folder inside `sent`, so that it never replaces
@@ -166,10 +113,18 @@ fn time_of(stamp: u64) -> SystemTime {
 
 /// The folder for files that apps can create again.
 fn cache_folder() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| Some(std::env::home_dir()?.join(".cache")))
+    let from = |name| {
+        let path = std::env::var_os(name).map(PathBuf::from);
+        path.filter(|path| path.is_absolute())
+    };
+    let in_home = |folder| Some(std::env::home_dir()?.join(folder));
+    if cfg!(windows) {
+        from("LOCALAPPDATA").or_else(|| in_home("AppData/Local"))
+    } else if cfg!(target_os = "macos") {
+        in_home("Library/Caches")
+    } else {
+        from("XDG_CACHE_HOME").or_else(|| in_home(".cache"))
+    }
 }
 
 #[cfg(test)]
@@ -188,19 +143,20 @@ mod tests {
         screw: None,
     });
 
+    /// Needs an app for 3MF files that copies them to `TEST_SLICER_OUTPUT`, which the
+    /// release workflow sets up.
     #[test]
-    fn reads_what_gio_prints() {
-        let mime = "Default application for ?model/3mf?: slicer.desktop\n\
-                    Registered applications:\n\tslicer.desktop\n\tarchives.desktop\n";
-        let app = value_of(mime, "Default application for");
-        assert_eq!(app.as_deref(), Some("slicer.desktop"));
-        let none = "No default applications for ?model/3mf?\n";
-        assert_eq!(value_of(none, "Default application for"), None);
-
-        let info = "uri: file:///tmp/part.3mf\nlocal path: /tmp/part.3mf\n\
-                    attributes:\n  standard::content-type: model/3mf\n";
-        let mime = value_of(info, "standard::content-type");
-        assert_eq!(mime.as_deref(), Some("model/3mf"));
+    #[ignore = "opens an app"]
+    fn sends_to_the_registered_app() {
+        let copy = PathBuf::from(std::env::var_os("TEST_SLICER_OUTPUT").unwrap());
+        send(&PLATE, Colours::default()).unwrap();
+        for _ in 0..300 {
+            if fs::read(&copy).is_ok_and(|file| file.starts_with(b"PK\x03\x04")) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the app did not get the file");
     }
 
     #[test]
@@ -236,16 +192,16 @@ mod tests {
         assert!(dir.0.join("other").exists());
     }
 
-    #[cfg(unix)]
     #[test]
-    fn stops_a_command_that_takes_too_long() {
-        let start = Instant::now();
-        let limit = Duration::from_millis(50);
-        assert!(run(Command::new("sleep").arg("20"), limit).is_err());
-        assert!(start.elapsed() < Duration::from_secs(10));
+    fn does_not_wait_for_a_slow_slicer() {
+        let limit = Duration::from_secs(20);
+        let failed = || Err("failed".to_owned());
+        assert_eq!(open_within(limit, failed), failed());
 
-        let mut echo = Command::new("echo");
-        let output = run(echo.arg("hi").stdout(Stdio::piped()), TIME_LIMIT).unwrap();
-        assert_eq!(output.stdout, b"hi\n");
+        let slow = move || {
+            std::thread::sleep(limit);
+            failed()
+        };
+        assert_eq!(open_within(Duration::from_millis(50), slow), Ok(()));
     }
 }
