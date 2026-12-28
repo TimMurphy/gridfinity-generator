@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont, shape};
@@ -14,6 +15,7 @@ use skrifa::metrics::Metrics;
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use unicode_bidi::BidiInfo;
+use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// How far a straight segment may be from the curve it stands for.
@@ -189,6 +191,27 @@ impl Column {
     }
 }
 
+/// Splits part of a text where the script changes. Spaces, digits and marks belong
+/// to the script before them.
+fn split_by_script(text: &str, run: Range<usize>) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = run.start;
+    let mut current = None;
+    for (i, character) in text[run.clone()].char_indices() {
+        let script = character.script();
+        if matches!(script, Script::Common | Script::Inherited | Script::Unknown) {
+            continue;
+        }
+        if current.is_some_and(|current| current != script) {
+            parts.push(start..run.start + i);
+            start = run.start + i;
+        }
+        current = Some(script);
+    }
+    parts.push(start..run.end);
+    parts
+}
+
 /// Part of an outline, ending at the last point.
 enum Curve {
     Start([f64; 2]),
@@ -210,15 +233,20 @@ impl Line {
         // A line break would come out as a missing character.
         let text = text.replace(char::is_control, " ");
         // Numbers and Latin letters read from left to right within Hebrew and
-        // Arabic, so each stretch in one direction is shaped by itself.
+        // Arabic, so each stretch in one direction is shaped by itself. So is each
+        // script, as they have their own rules for joining letters.
         let directions = BidiInfo::new(&text, None);
         let runs = directions.paragraphs.iter().flat_map(|paragraph| {
             let (levels, runs) = directions.visual_runs(paragraph, paragraph.range.clone());
             let with_direction = runs.into_iter().map(|run| {
                 let is_leftwards = levels[run.start].is_rtl();
-                (run, is_leftwards)
+                let mut parts = split_by_script(&text, run);
+                if is_leftwards {
+                    parts.reverse();
+                }
+                parts.into_iter().map(move |part| (part, is_leftwards))
             });
-            with_direction.collect::<Vec<_>>()
+            with_direction.flatten().collect::<Vec<_>>()
         });
         let shaper = ShaperFont::new(&font.0.shaper);
 
@@ -492,6 +520,26 @@ mod tests {
             assert_eq!(joined.len(), 1);
             assert!(super::bridges(&joined).is_empty());
         }
+    }
+
+    #[test]
+    fn scripts_are_split() {
+        let split = |text: &str| {
+            let parts = split_by_script(text, 0..text.len());
+            parts
+                .iter()
+                .map(|part| text[part.clone()].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(split("M3 x 10"), ["M3 x 10"]);
+        assert_eq!(split("3 \u{939}\u{93f}"), ["3 \u{939}\u{93f}"]);
+        assert_eq!(
+            split("USB \u{939}\u{93f} 2 A"),
+            ["USB ", "\u{939}\u{93f} 2 ", "A"]
+        );
+        // An accent is not a script of its own.
+        assert_eq!(split("e\u{301}a"), ["e\u{301}a"]);
+        assert_eq!(split(""), [""]);
     }
 
     #[test]

@@ -42,8 +42,14 @@ pub struct NamedMesh<'a> {
 
 /// Writes meshes with their names as a 3MF file, in millimetres. Several meshes
 /// become parts of one object, so that slicers keep them together but can print
-/// each in its own colour.
+/// each in its own colour. There has to be at least one.
 pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
+    if parts.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no parts to write",
+        ));
+    }
     // 3MF files are ZIP archives.
     let mut zip = ZipWriter::new(writer);
     for (name, contents) in [

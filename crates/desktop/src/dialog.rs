@@ -32,7 +32,7 @@ pub fn ask_for_photo() -> Result<Option<PathBuf>, String> {
         .set_title("Open photo")
         .add_filter(
             "Photos",
-            &["jpg", "jpeg", "png", "webp", "JPG", "JPEG", "PNG"],
+            &["jpg", "jpeg", "png", "webp", "JPG", "JPEG", "PNG", "WEBP"],
         )
         .pick_file();
     match (path, take_error()) {

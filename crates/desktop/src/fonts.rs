@@ -10,6 +10,8 @@ use eframe::egui;
 use fontdb::{Database, FaceInfo, Family, Query, Source, Style};
 use gridfinity::Font;
 
+use crate::preview::RepaintOnDrop;
+
 /// The regular, bold and italic versions of a font, under one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontFamily {
@@ -205,9 +207,10 @@ impl Fonts {
                 let (sender, receiver) = channel();
                 let ctx = ctx.clone();
                 thread::spawn(move || {
-                    // This only fails if the app has closed.
+                    let _repaint = RepaintOnDrop(ctx);
+                    let sender = sender;
+                    // Sending only fails if the app has closed.
                     let _ = sender.send(FontList::installed());
-                    ctx.request_repaint();
                 });
                 *self = Self::Reading(receiver);
             }

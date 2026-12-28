@@ -132,11 +132,11 @@ fn finds_items_at_their_real_size() {
         panic!("expected three items");
     };
     // The largest first, lying along X, with any holes filled in.
-    assert_near(size(bar), [120.0, 15.0], 0.5);
-    assert_near([area(&bar.outline)], [1800.0], 60.0);
-    assert_near(size(disc), [40.0, 40.0], 0.5);
-    assert_near([area(&disc.outline)], [400.0 * std::f64::consts::PI], 30.0);
-    assert_near([area(&l.outline)], [60.0 * 12.0 + 28.0 * 12.0], 30.0);
+    assert_near(size(bar), [120.0, 15.0], 0.25);
+    assert_near([area(&bar.outline)], [1800.0], 30.0);
+    assert_near(size(disc), [40.0, 40.0], 0.25);
+    assert_near([area(&disc.outline)], [400.0 * std::f64::consts::PI], 15.0);
+    assert_near([area(&l.outline)], [60.0 * 12.0 + 28.0 * 12.0], 20.0);
     for shape in &shapes {
         assert!(!shape.cut_off);
         // The middle is at zero.
@@ -227,7 +227,7 @@ fn upright_letter_paper_works_too() {
     let found = photo.find_paper().unwrap();
     let shapes = photo.trace(found, Paper::Letter, 0.5).unwrap();
     assert_eq!(shapes.len(), 1);
-    assert_near(size(&shapes[0]), [180.0, 20.0], 0.65);
+    assert_near(size(&shapes[0]), [180.0, 20.0], 0.25);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn items_line_up_with_their_longest_straight_part() {
     });
     let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
     assert_eq!(shapes.len(), 1);
-    assert_near(size(&shapes[0]), [120.0, 34.0], 0.6);
+    assert_near(size(&shapes[0]), [120.0, 34.0], 0.35);
 }
 
 #[test]
@@ -291,6 +291,148 @@ fn items_at_the_edge_are_marked() {
     let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
     assert_eq!(shapes.len(), 1);
     assert!(shapes[0].cut_off);
+}
+
+/// Whether something dark covers the paper there.
+fn paper_is_found(scene: Scene) -> bool {
+    photo(&SEEN, Paper::A4.size(), scene).find_paper().is_some()
+}
+
+#[test]
+fn paper_that_is_partly_hidden_is_not_guessed() {
+    assert!(paper_is_found(|_| None));
+    // A ruler right across either way leaves half a sheet on each side.
+    assert!(!paper_is_found(|[x, _]| (120.0..150.0)
+        .contains(&x)
+        .then_some([30.0; 3])));
+    assert!(!paper_is_found(|[_, y]| (80.0..110.0)
+        .contains(&y)
+        .then_some([30.0; 3])));
+    // Something on a corner.
+    assert!(!paper_is_found(
+        |[x, y]| (x < 47.0 && y < 40.0).then_some([30.0; 3])
+    ));
+    // An item inside does not matter, however large.
+    assert!(paper_is_found(|[x, y]| {
+        ((20.0..277.0).contains(&x) && (20.0..190.0).contains(&y)).then_some([30.0; 3])
+    }));
+    // Edges outside the photo.
+    for past in [20.0, 100.0] {
+        let mut corners = SEEN;
+        corners[0][0] = -past;
+        corners[3][0] = -past;
+        let photo = photo(&corners, Paper::A4.size(), |_| None);
+        assert_eq!(photo.find_paper(), None, "{past}");
+    }
+}
+
+#[test]
+fn the_size_does_not_depend_on_the_colour() {
+    let scenes: [Scene; 3] = [
+        |p| is_bar(p).then_some([20.0; 3]),
+        |p| is_bar(p).then_some([100.0; 3]),
+        |p| is_bar(p).then_some([150.0; 3]),
+    ];
+    for scene in scenes {
+        let photo = photo(&SEEN, Paper::A4.size(), scene);
+        let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+        assert_eq!(shapes.len(), 1);
+        assert_near(size(&shapes[0]), [100.0, 20.0], 0.25);
+    }
+}
+
+#[test]
+fn an_item_with_two_colours_stays_whole() {
+    let scenes: [Scene; 3] = [
+        // A dark handle on a steel shaft, and the other way round.
+        |p| is_bar(p).then(|| if p[0] < 140.0 { [30.0; 3] } else { [165.0; 3] }),
+        |p| is_bar(p).then(|| if p[0] < 140.0 { [165.0; 3] } else { [30.0; 3] }),
+        // A dark stripe.
+        |p| {
+            is_bar(p).then(|| {
+                if (140.0..145.0).contains(&p[0]) {
+                    [30.0; 3]
+                } else {
+                    [165.0; 3]
+                }
+            })
+        },
+    ];
+    for scene in scenes {
+        let photo = photo(&SEEN, Paper::A4.size(), scene);
+        let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+        assert_eq!(shapes.len(), 1);
+        assert_near(size(&shapes[0]), [100.0, 20.0], 0.25);
+        // The edge of a pale part beside a dark one is up to 0.25 mm inside.
+        assert_near([area(&shapes[0].outline)], [2000.0], 50.0);
+    }
+    // A thin shaft does not come off its handle.
+    let photo = photo(&SEEN, Paper::A4.size(), |[x, y]| {
+        let half = if x < 140.0 { 10.0 } else { 1.0 };
+        let is_item = (100.0..200.0).contains(&x) && (y - 100.0).abs() < half;
+        is_item.then_some(if x < 140.0 { [30.0; 3] } else { [140.0; 3] })
+    });
+    let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+    assert_eq!(shapes.len(), 1);
+    assert_near(size(&shapes[0]), [100.0, 20.0], 0.5);
+}
+
+/// White rectangles on a dark table, given as left, top, right and bottom.
+fn sheets(places: &[[usize; 4]]) -> Photo {
+    let is_white = |x: usize, y: usize| {
+        let is_in = |&[left, top, right, bottom]: &[usize; 4]| {
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        };
+        places.iter().any(is_in)
+    };
+    let pixels = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)));
+    let pixels = pixels.map(|(x, y)| if is_white(x, y) { [235; 3] } else { [60; 3] });
+    Photo::new(SIZE[0], SIZE[1], pixels.collect()).unwrap()
+}
+
+#[test]
+fn other_bright_things_do_not_confuse_the_paper() {
+    // Two sheets end to end, and something small.
+    let places = [
+        [50, 150, 750, 645],
+        [800, 150, 1498, 645],
+        [900, 800, 1100, 950],
+    ];
+    let found = sheets(&places).find_paper();
+    let expected = [[50.0, 150.0], [750.0, 150.0], [750.0, 645.0], [50.0, 645.0]];
+    for (found, expected) in found.unwrap().into_iter().zip(expected) {
+        assert_near(found, expected, 1.0);
+    }
+    // One sheet with two rulers across it, whose middle has the shape of a sheet.
+    let strips = [
+        [100, 100, 340, 940],
+        [380, 100, 980, 940],
+        [1020, 100, 1288, 940],
+    ];
+    assert_eq!(sheets(&strips).find_paper(), None);
+    // One sheet with a ruler across it, alone and with something else on the table.
+    let halves = [[100, 100, 600, 948], [700, 100, 1300, 948]];
+    assert_eq!(sheets(&halves).find_paper(), None);
+    let [left, right] = halves;
+    assert_eq!(
+        sheets(&[left, right, [1400, 1000, 1550, 1150]]).find_paper(),
+        None
+    );
+}
+
+fn is_bar([x, y]: [f64; 2]) -> bool {
+    (100.0..200.0).contains(&x) && (90.0..110.0).contains(&y)
+}
+
+#[test]
+fn an_item_can_cover_most_of_the_paper() {
+    let photo = photo(&SEEN, Paper::A4.size(), |[x, y]| {
+        let is_item = (10.0..287.0).contains(&x) && (10.0..200.0).contains(&y);
+        is_item.then_some([90.0; 3])
+    });
+    let shapes = photo.trace(SEEN, Paper::A4, 0.5).unwrap();
+    assert_eq!(shapes.len(), 1);
+    assert_near(size(&shapes[0]), [277.0, 190.0], 0.4);
 }
 
 #[test]

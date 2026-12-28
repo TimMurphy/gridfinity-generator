@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -98,9 +97,9 @@ fn replace_file(target: &Path, contents: &[u8]) -> io::Result<()> {
         OpenOptions::new().write(true).open(&target)?;
     }
 
-    let mut name = OsString::from(".");
-    name.push(target.file_name().unwrap_or_default());
-    name.push(format!(".{}.tmp", std::process::id()));
+    // Without the name of the target, which can be as long as names can be. Only
+    // one file is written at a time.
+    let name = format!(".gridfinity-{}.tmp", std::process::id());
     let temporary = target.with_file_name(name);
 
     let mut file = File::create_new(&temporary)?;
@@ -229,6 +228,14 @@ mod tests {
         save_part(&path, &BIN, Colours::default(), Format::Stl).unwrap();
         assert!(fs::metadata(&path).unwrap().len() > 3);
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn saves_the_longest_name_that_a_folder_allows() {
+        let dir = TempDir::new("long-name");
+        let path = dir.0.join(format!("{}.stl", "a".repeat(251)));
+        replace_file(&path, b"new").unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"new");
     }
 
     #[test]

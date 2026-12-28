@@ -484,5 +484,7 @@ fn is_on(p: Point, [a, b]: [Point; 2]) -> bool {
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     let length = dx * dx + dy * dy;
     let along = dx * (p[0] - a[0]) + dy * (p[1] - a[1]);
-    p != a && p != b && along > 0 && along < length && cross(a, b, p).pow(2) < length
+    // The square is too large for 64 bits when a long line is far from the point.
+    let is_near = || i128::from(cross(a, b, p)).pow(2) < i128::from(length);
+    p != a && p != b && along > 0 && along < length && is_near()
 }

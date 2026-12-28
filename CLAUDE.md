@@ -10,4 +10,4 @@ For every prompt from the user, update [SPECS.md](SPECS.md) appropriately, in th
 
 ## Markdown
 
-Pad tables so that every column in a table has the same width.
+Pad each table column to the width of its longest entry, so that its rows line up. Columns in the same table can have different widths.

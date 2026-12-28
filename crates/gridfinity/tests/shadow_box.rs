@@ -322,6 +322,31 @@ fn pockets_stay_in_the_bin() {
 }
 
 #[test]
+fn long_pockets_can_cross_in_the_largest_box() {
+    let long = rectangle(800.0, 20.0);
+    for turn in [0.0, 10.0] {
+        let items = [turn, turn + 90.0].map(|turn| item(&long, [3.0, 5.0], turn, 10.0));
+        let options = options([23, 23, 3], false, items.into());
+        let expected = (2.0 * 800.0 * 20.0 - 20.0 * 20.0) * 10.0;
+        assert_near(cut_out(&options), expected, 0.001 * expected);
+    }
+}
+
+#[test]
+fn the_direction_of_an_outline_does_not_matter() {
+    let mut outline = rectangle(20.0, 10.0);
+    let mut volumes = [0.0; 2];
+    for volume in &mut volumes {
+        let mut options = options([1, 1, 3], false, vec![item(&outline, [0.0; 2], 0.0, 5.0)]);
+        options.clearance = 0.5;
+        *volume = cut_out(&options);
+        outline.reverse();
+    }
+    assert!(volumes[0] > 1100.0);
+    assert_near(volumes[1], volumes[0], 1.0);
+}
+
+#[test]
 fn many_different_pockets_are_closed() {
     for seed in 0..40 {
         let count = 1 + seed % 5;
