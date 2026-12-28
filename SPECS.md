@@ -22,16 +22,17 @@ There will not be a command-line version.
 - Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
 - Opens maximised, keeping the title bar and close button.
 - Uses one high contrast theme, whatever the system theme is: white on black, with yellow text and outline for the control that is hovered or focused, and a yellow outline round a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
-- Makes hollow bins and baseplates, chosen with a pair of radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
+- Makes hollow bins, [shadow boxes](#shadow-box) and baseplates, chosen with radio buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
 - Bins have a **Stacking lip** checkbox, which starts ticked, and **Label tab** and **Scoop** checkboxes, which do not.
 - Ticking **Scoop** shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
+- Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** checkbox of their own, which does not start ticked.
 - Bins and baseplates have a **Magnet holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
 - Baseplates also have a **Screw holes** checkbox, which does not start ticked. Ticking it shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
 - Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
 - Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip, and any label tab or raised text above it.
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
@@ -48,6 +49,25 @@ There will not be a command-line version.
 - Raised text has a height and engraved text a depth, starting at 0.6 mm. The most allowed depends on the position, the style and the stacking lip.
 - Characters that the font does not have are left out, and the app lists them.
 - Hebrew and Arabic read from right to left, with any numbers and Latin letters among them from left to right.
+
+### Shadow box controls
+
+- **Add items from photo…** opens a photo of items lying on a sheet of white A4 or Letter paper. All four edges of the paper have to be visible, as they give the scale and the angle that the photo was taken from. This can be repeated, and each photo adds its items to the box.
+- Photos can be JPEG, PNG or WebP. They are turned the right way up, and made smaller if they are over 2,048 pixels on the longer side. HEIC, which iPhones use by default, is not supported: convert those photos first, or set the camera to "Most Compatible".
+- The photo is shown with a line round every item found. Once the paper is found, the photo is aligned: only the paper is shown, straight and as if seen from right above.
+  - If the paper was not found, the whole photo is shown instead, with circles to drag to the corners of the paper. Items can be added once all four have been moved.
+  - **Sensitivity** finds paler items when it is higher, and leaves out more of the shadows when it is lower. It starts at 50%.
+  - Clicking an item leaves it out, or puts it back.
+  - An item that reaches the edge of the paper is pointed out, as part of it may be missing.
+- **Add items** puts the chosen items where there is space, and makes the box longer or wider if there is not enough. It never makes the box smaller.
+- A plan of the box, seen from above with the front at the bottom, is next to the 3D preview, or above it in a tall window. Drag an item to move it, and drag the circle on the selected item to turn it. It stops at right angles easily.
+- The selected item has boxes for its length, pocket depth, angle and finger scoop, and buttons to duplicate and remove it. Pockets start 10 mm deep, or as deep as the box allows. New items have a finger scoop straight across the middle, which can be unticked.
+- A finger scoop has boxes for its place along and across the item, its length, its width and its angle. In the plan, drag the part of the scoop beside the item to move it, and drag the circle on the scoop to turn it. Drag the square on its end or side to make it longer or wider, which changes both ends or both sides.
+- A finger scoop goes with its item when that is moved or turned, but keeps its own direction in the box.
+- Pointing at a circle or square says what it does.
+- Changing the length makes the whole shape larger or smaller. This corrects thick items, whose tops are nearer to the camera and so look larger than they are.
+- An item that does not fit in the box is shown in red with a warning. The part outside is left out.
+- Items are not kept when the app closes.
 
 ### Send to slicer
 
@@ -180,6 +200,37 @@ An optional curve from one inside wall down to the floor, for sliding small part
 - The curve is made of 16 flat strips.
 - The sizes are our own choices.
 
+### Shadow box
+
+A solid bin with a pocket in the shape of each item. The outside is the same as a hollow bin's.
+
+| Part of the shadow box                       | Size                                         |
+| -------------------------------------------- | -------------------------------------------- |
+| Solid top                                    | 1.2 mm below the height in units             |
+| Pocket depth                                 | 1 mm to 8.2 mm less than the height in units |
+| Space round each item                        | 0.5 mm, or 0 to 5 mm if changed              |
+| Edge of the solid top left uncut             | 0.5 mm                                       |
+| Width of a finger scoop                      | 20 mm, or 5 to 100 mm if changed             |
+| New scoop past the item, on each side        | 10 mm                                        |
+
+- The top is below the rim so that a bin can be stacked on it. It is at the same height with and without a stacking lip.
+- The first height unit stays solid under the pockets, as in a hollow bin.
+- The sides of pockets are upright. Pockets may overlap, and the deepest one counts where they do.
+- A finger scoop is a trough with round ends that is as deep as the pocket along its middle. It curves up to the top over half its width at both ends and along both sides, as a parabola in 8 flat steps.
+- Where two finger scoops cross, the line between them is accurate to about one of those steps.
+- Pockets that would only touch at a point are joined by a square 0.1 mm wide.
+- Outlines are rounded to 0.01 mm.
+- The sizes are our own choices.
+
+### Shapes from photos
+
+- The paper is the largest bright area, if it has four corners. It has to be on a surface that is darker or more colourful than it is.
+- The photo is flattened with the corners of the paper, at 4 samples for each millimetre. Whether the paper is upright or on its side is worked out from its corners, for a camera with about the field of view of a phone. This is right even when a steep angle makes the longer side look shorter.
+- Items are whatever is darker than the paper in any of red, green or blue. The paper may be brighter on one side than the other.
+- Holes in items are filled in. Anything under 25 mm² is ignored, as is the outer 3 mm of the paper.
+- Each item is turned so that its longest straight part, which may be up to 0.2 mm from a straight line, is along X or Y, and its longer side is along X. If that part is under a quarter of the size of the item, as for round items, the smallest rectangle round the item is used instead.
+- In made-up photos taken at an angle, with noise and uneven light, items come out within 0.65 mm of their real size. This has not been tested with real photos. Bent lines from wide lenses are not corrected.
+
 ### Baseplate
 
 An open frame with a socket for every grid square. It has no floor, unless it has [magnet holes](#magnet-holes) or [screw holes](#screw-holes). A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
@@ -243,7 +294,7 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - In 3MF files, text on a label is a separate part of that object, named `Text`, with its own colour. Raised text stands on the tab, and engraved text fills its holes level with the tab. To leave the holes empty, delete that part in the slicer.
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
-- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes.
+- OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes, and for a 4 × 2 × 3 shadow box with overlapping pockets.
 
 ## Quality
 
@@ -275,4 +326,4 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - [x] Scoops
 - [x] Magnet holes
 - [x] Screw holes in baseplate
-- [ ] Shadow boxes with photos
+- [x] Shadow boxes with photos

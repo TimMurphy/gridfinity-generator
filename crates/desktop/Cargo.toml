@@ -17,6 +17,11 @@ eframe = { version = "0.38.1", default-features = false, features = [
 ] }
 fontdb = "0.24.0"
 gridfinity = { path = "../gridfinity" }
+image = { version = "0.25.10", default-features = false, features = [
+    "jpeg",
+    "png",
+    "webp",
+] }
 log = "0.4"
 rfd = "0.18.0"
 

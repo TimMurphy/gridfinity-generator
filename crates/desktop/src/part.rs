@@ -1,6 +1,6 @@
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Mesh, baseplate, hollow_bin,
-    hollow_bin_parts,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Mesh, ShadowBoxOptions,
+    baseplate, hollow_bin, hollow_bin_parts, shadow_box,
 };
 
 /// The longest text to put in a file name.
@@ -11,6 +11,7 @@ const LONGEST_NAME: usize = 40;
 pub enum Part {
     Bin(BinOptions),
     Baseplate(BaseplateOptions),
+    ShadowBox(ShadowBoxOptions),
 }
 
 /// The meshes to print in different colours.
@@ -41,16 +42,23 @@ impl Part {
         match self {
             Self::Bin(options) => options.outside_size(),
             Self::Baseplate(options) => options.outside_size(),
+            Self::ShadowBox(options) => options.outside_size(),
         }
     }
 
-    pub fn without_label(&self) -> Self {
+    /// The same part without its label or items.
+    pub fn without_details(&self) -> Self {
         match self {
             Self::Bin(options) => Self::Bin(BinOptions {
                 label_tab: None,
                 ..options.clone()
             }),
             Self::Baseplate(options) => Self::Baseplate(*options),
+            Self::ShadowBox(options) => Self::ShadowBox(ShadowBoxOptions {
+                items: Vec::new(),
+                clearance: 0.0,
+                ..*options
+            }),
         }
     }
 
@@ -59,6 +67,7 @@ impl Part {
         match self {
             Self::Bin(options) => hollow_bin(options),
             Self::Baseplate(options) => baseplate(options),
+            Self::ShadowBox(options) => shadow_box(options),
         }
     }
 
@@ -71,7 +80,7 @@ impl Part {
                     text: parts.text,
                 }
             }
-            Self::Baseplate(_) => Pieces {
+            Self::Baseplate(_) | Self::ShadowBox(_) => Pieces {
                 body: self.mesh(),
                 text: None,
             },
@@ -83,6 +92,7 @@ impl Part {
         match self {
             Self::Bin(_) => "Bin",
             Self::Baseplate(_) => "Baseplate",
+            Self::ShadowBox(_) => "Shadow box",
         }
     }
 
@@ -112,6 +122,16 @@ impl Part {
                     stem.push_str(text.as_deref().unwrap_or("tab"));
                 }
                 stem
+            }
+            Self::ShadowBox(options) => {
+                let BinUnits {
+                    length,
+                    width,
+                    height,
+                } = options.units;
+                let lip = if options.stacking_lip { "" } else { "-no-lip" };
+                let magnets = magnets(options.magnet);
+                format!("shadow-box-{length}x{width}x{height}{lip}{magnets}")
             }
             Self::Baseplate(options) => {
                 let BaseplateUnits { length, width } = options.units;

@@ -10,8 +10,11 @@ mod hollow_bin;
 mod label_tab;
 mod magnets;
 mod mesh;
+mod photo;
+mod pockets;
 mod scoop;
 mod screws;
+mod shadow_box;
 mod stacking_lip;
 mod stl;
 mod surface;
@@ -32,8 +35,13 @@ pub use label_tab::{
 };
 pub use magnets::{MAGNET_HOLE_OFFSET, Magnet};
 pub use mesh::Mesh;
+pub use photo::{Corners, Paper, Photo, Shape};
 pub use scoop::{SMALLEST_SCOOP, largest_scoop};
 pub use screws::Screw;
+pub use shadow_box::{
+    FINGER_SCOOP_WIDTH, FingerScoop, Item, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
+    ShadowBoxOptions, deepest_pocket, shadow_box,
+};
 pub use stacking_lip::STACKING_LIP_HEIGHT;
 pub use text::Font;
 pub use three_mf::{NamedMesh, write_3mf};

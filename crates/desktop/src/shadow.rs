@@ -1,0 +1,653 @@
+//! The controls for a shadow box: a solid bin with pockets for items.
+
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread;
+
+use eframe::egui;
+use gridfinity::{
+    BinUnits, FingerScoop, Item, Magnet, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
+    ShadowBoxOptions, Shape, deepest_pocket,
+};
+
+use crate::app::{MAX_UNITS, millimetres, millimetres_box};
+use crate::dialog;
+use crate::photo_import::{Choice, Loaded, PhotoImport, PhotoSettings, is_inside, load};
+use crate::preview::RepaintOnDrop;
+
+/// Space to leave between items that are placed automatically.
+const GAP: f64 = 3.0;
+/// The longest and widest finger scoops that the app offers.
+const LONGEST_SCOOP: f64 = 500.0;
+const WIDEST_SCOOP: f64 = 100.0;
+/// The most space round an item that the app offers.
+const MAX_CLEARANCE: f64 = 5.0;
+
+type Photo = Result<Option<Loaded>, String>;
+
+pub struct ShadowForm {
+    items: Vec<Item>,
+    selected: Option<usize>,
+    clearance: f64,
+    dragging: Option<Drag>,
+    /// Set while the file dialog is open or a photo is being read.
+    loading: Option<Receiver<Photo>>,
+    import: Option<PhotoImport>,
+    photo_settings: PhotoSettings,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Drag {
+    /// How far the pointer is from the middle of the item, in millimetres.
+    Move([f64; 2]),
+    Turn,
+    /// How far the pointer is from the middle of the finger scoop.
+    MoveScoop([f64; 2]),
+    TurnScoop,
+    /// Makes the finger scoop longer or shorter at both ends.
+    StretchScoop,
+    /// Makes it wider or narrower on both sides.
+    WidenScoop,
+}
+
+impl Default for ShadowForm {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            selected: None,
+            clearance: 0.5,
+            dragging: None,
+            loading: None,
+            import: None,
+            photo_settings: PhotoSettings::default(),
+            error: None,
+        }
+    }
+}
+
+impl ShadowForm {
+    pub fn options(
+        &self,
+        units: BinUnits,
+        stacking_lip: bool,
+        magnet: Option<Magnet>,
+    ) -> ShadowBoxOptions {
+        ShadowBoxOptions {
+            units,
+            stacking_lip,
+            magnet,
+            clearance: self.clearance,
+            items: self.items.clone(),
+        }
+    }
+
+    /// Whether a file dialog may be open.
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// Shows the controls. `can_open` is false while another file dialog is open.
+    pub fn show(&mut self, ui: &mut egui::Ui, units: BinUnits, can_open: bool) {
+        ui.horizontal_wrapped(|ui| {
+            let can_open = can_open && self.loading.is_none() && self.import.is_none();
+            let button = egui::Button::new("Add items from photo…");
+            if ui
+                .add_enabled(can_open, button)
+                .on_hover_text("Put items on white A4 or Letter paper, and take a photo from straight above that shows all of the paper")
+                .clicked()
+            {
+                self.start_loading(ui.ctx().clone());
+            }
+            millimetres_box(ui, "Clearance", &mut self.clearance, 0.0..=MAX_CLEARANCE)
+                .on_hover_text("Space round every item");
+        });
+        if self.import.is_none() {
+            self.show_item(ui, units);
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    }
+
+    /// The controls for the selected item.
+    fn show_item(&mut self, ui: &mut egui::Ui, units: BinUnits) {
+        let Some(selected) = self.selected.filter(|&i| i < self.items.len()) else {
+            if !self.items.is_empty() {
+                ui.label("Click an item to change it.");
+            }
+            return;
+        };
+        let item = &mut self.items[selected];
+        let (mut duplicate, mut remove) = (false, false);
+        ui.horizontal_wrapped(|ui| {
+            let traced = item.outline_length();
+            let mut length = traced * item.scale;
+            let response = millimetres_box(ui, "Item length", &mut length, 5.0..=1000.0);
+            if response.changed() {
+                item.scale = length / traced;
+            }
+            response.on_hover_text(
+                "Measure the item and type its length here. Thick items look larger in photos.",
+            );
+
+            let deepest = deepest_pocket(units);
+            let mut depth = item.depth.min(deepest);
+            let range = SHALLOWEST_POCKET..=deepest;
+            let response = millimetres_box(ui, "Pocket depth", &mut depth, range);
+            // A lower bin must not lose the choice.
+            if response.changed() {
+                item.depth = depth;
+            }
+            response.on_hover_text(format!("Up to {deepest:.1} mm in this bin"));
+
+            degrees_box(ui, "Turn", &mut item.turn);
+
+            let mut has_scoop = item.finger_scoop.is_some();
+            ui.checkbox(&mut has_scoop, "Finger scoop").on_hover_text(
+                "Space for fingers on both sides of the item. Drag it in the plan to move it.",
+            );
+            if has_scoop != item.finger_scoop.is_some() {
+                item.finger_scoop = has_scoop.then(|| item.scoop_across());
+            }
+            let limits = scoop_limits(item);
+            if let Some(scoop) = &mut item.finger_scoop {
+                let names = [
+                    (
+                        "Scoop along",
+                        "Distance from the middle of the item, along its length",
+                    ),
+                    (
+                        "Scoop across",
+                        "Distance from the middle of the item, across it",
+                    ),
+                ];
+                for (axis, (name, help)) in names.into_iter().enumerate() {
+                    let mut position = scoop.position[axis] * item.scale;
+                    let range = limits[0][axis] * item.scale..=limits[1][axis] * item.scale;
+                    let label = ui.label(name);
+                    // The range depends on the width and the item's length, and
+                    // typing those must not move the scoop.
+                    let number = millimetres(&mut position, range).clamp_existing_to_range(false);
+                    let response = ui.add(number).labelled_by(label.id);
+                    if response.changed() {
+                        scoop.position[axis] = position / item.scale;
+                    }
+                    response.on_hover_text(help);
+                }
+                let range = scoop.width..=LONGEST_SCOOP;
+                millimetres_box(ui, "Scoop length", &mut scoop.length, range);
+                let range = NARROWEST_FINGER_SCOOP..=scoop.length.min(WIDEST_SCOOP);
+                millimetres_box(ui, "Scoop width", &mut scoop.width, range);
+                degrees_box(ui, "Scoop turn", &mut scoop.turn)
+                    .on_hover_text("Stays the same when the item is turned");
+            }
+            duplicate = ui.button("Duplicate").clicked();
+            remove = ui.button("Remove").clicked();
+        });
+        if duplicate {
+            let mut copy = self.items[selected].clone();
+            copy.position = copy.position.map(|v| v + 5.0);
+            self.items.push(copy);
+            self.selected = Some(self.items.len() - 1);
+        }
+        if remove {
+            self.items.remove(selected);
+            self.selected = None;
+        }
+    }
+
+    /// Fills `ui` with the photo being checked. Returns false if there is none.
+    pub fn show_photo(&mut self, ui: &mut egui::Ui, units: &mut BinUnits, lip: bool) -> bool {
+        let Some(import) = &mut self.import else {
+            return false;
+        };
+        let choice = import.show(ui);
+        self.photo_settings = import.settings;
+        if let Some(choice) = choice {
+            self.import = None;
+            if let Choice::Add(shapes) = choice {
+                self.add(shapes, units, lip);
+            }
+            ui.ctx().request_repaint();
+        }
+        true
+    }
+
+    /// Adds items where there is space for them, in a larger bin if needed.
+    fn add(&mut self, shapes: Vec<Shape>, units: &mut BinUnits, lip: bool) {
+        for shape in shapes {
+            let mut item = Item {
+                outline: shape.outline.into(),
+                scale: 1.0,
+                position: [0.0; 2],
+                turn: 0.0,
+                depth: 10.0,
+                finger_scoop: None,
+            };
+            while !self.place(&mut item, *units, lip) {
+                let (length, width) = (units.length, units.width);
+                let can_grow = [length < MAX_UNITS.length, width < MAX_UNITS.width];
+                let long = item.outline_length() > f64::from(length) * 42.0 - 8.0;
+                match can_grow {
+                    [true, _] if long || length <= width => units.length += 1,
+                    [_, true] => units.width += 1,
+                    [true, _] => units.length += 1,
+                    // The layout shows that it does not fit.
+                    _ => break,
+                }
+            }
+            self.items.push(item);
+            self.selected = Some(self.items.len() - 1);
+        }
+    }
+
+    /// Looks for a free place, either way round, with a finger scoop across the item. Returns false if there is none.
+    fn place(&self, item: &mut Item, units: BinUnits, lip: bool) -> bool {
+        let options = self.options(units, lip, None);
+        let [low, high] = bounds(&options.space());
+        let taken: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| bounds(&item.pocket(self.clearance).concat()))
+            .collect();
+        for turn in [0.0, 90.0] {
+            item.turn = turn;
+            item.position = [0.0; 2];
+            item.finger_scoop = Some(item.scoop_across());
+            let [min, max] = bounds(&item.pocket(self.clearance).concat());
+            // From the back left, moving right and then to the front.
+            let steps = |space: f64| {
+                let count = (space / 2.0).floor();
+                (0..=count.max(0.0) as u32).map(|i| f64::from(i) * 2.0)
+            };
+            let room = [0, 1].map(|i| (high[i] - low[i]) - (max[i] - min[i]));
+            if room.iter().any(|&room| room < 0.0) {
+                continue;
+            }
+            for down in steps(room[1]) {
+                for right in steps(room[0]) {
+                    let position = [low[0] - min[0] + right, high[1] - max[1] - down];
+                    let is_free = taken.iter().all(|[taken_min, taken_max]| {
+                        (0..2).any(|i| {
+                            position[i] + min[i] >= taken_max[i] + GAP
+                                || position[i] + max[i] + GAP <= taken_min[i]
+                        })
+                    });
+                    item.position = position;
+                    if is_free && options.fits(item) {
+                        return true;
+                    }
+                }
+            }
+        }
+        item.turn = 0.0;
+        item.position = [0.0; 2];
+        item.finger_scoop = Some(item.scoop_across());
+        false
+    }
+
+    /// Fills `ui` with a plan of the box, for moving and turning the items.
+    pub fn show_plan(&mut self, ui: &mut egui::Ui, options: &ShadowBoxOptions) {
+        let misfit = options.items.iter().any(|item| !options.fits(item));
+        if misfit {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                "The part of an item outside the box will be missing.",
+            );
+        }
+        let (rect, response) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), "Plan of the items")
+        });
+        let inner = rect.shrink(8.0);
+        if !inner.is_positive() {
+            return;
+        }
+        let [length, width, _] = options.outside_size();
+        let size = egui::vec2(length as f32, width as f32);
+        let scale = (inner.size() / size).min_elem();
+        let to_screen = |[x, y]: [f64; 2]| inner.center() + egui::vec2(x as f32, -y as f32) * scale;
+        let to_box = |point: egui::Pos2| {
+            let point = (point - inner.center()) / scale;
+            [f64::from(point.x), f64::from(-point.y)]
+        };
+        self.drag_items(ui, &response, to_screen, to_box);
+
+        let painter = ui.painter_at(rect);
+        let visuals = ui.visuals();
+        let plain = visuals.widgets.noninteractive.fg_stroke.color;
+        let highlight = visuals.widgets.active.fg_stroke.color;
+        let faint = egui::Color32::from_gray(120);
+        let line = |points: &[[f64; 2]], width: f32, colour: egui::Color32| {
+            let points = points.iter().map(|&p| to_screen(p)).collect();
+            painter.add(egui::Shape::closed_line(
+                points,
+                egui::Stroke::new(width, colour),
+            ));
+        };
+        let outside = egui::Rect::from_center_size(inner.center(), size * scale);
+        let stroke = egui::Stroke::new(1.5, plain);
+        painter.rect_stroke(outside, 3.75 * scale, stroke, egui::StrokeKind::Inside);
+        line(&options.space(), 1.0, faint);
+
+        // Not `options`, which may be from before the last drag.
+        for (i, item) in self.items.iter().enumerate() {
+            let is_selected = self.selected == Some(i);
+            let colour = if !options.fits(item) {
+                visuals.error_fg_color
+            } else if is_selected {
+                highlight
+            } else {
+                plain
+            };
+            for outline in item.pocket(self.clearance) {
+                line(&outline, 1.0, colour);
+            }
+            line(&item.placed(), if is_selected { 3.0 } else { 2.0 }, colour);
+            if is_selected {
+                let middle = to_screen(item.position);
+                let scoop = item.scoop_outline().zip(item.scoop_position());
+                let scoop_middle = scoop.map(|(outline, position)| {
+                    line(&outline, 2.0, colour);
+                    to_screen(position)
+                });
+                let circles = [
+                    Some((middle, handle(item, middle, scale))),
+                    scoop_middle.zip(scoop_handle(item, to_screen)),
+                ];
+                for (middle, handle) in circles.into_iter().flatten() {
+                    painter.line_segment([middle, handle], egui::Stroke::new(1.0, colour));
+                    painter.circle(handle, HANDLE, crate::theme::BACKGROUND, (2.0, colour));
+                }
+                for (_, at) in scoop_squares(item).into_iter().flatten() {
+                    let square =
+                        egui::Rect::from_center_size(to_screen(at), egui::Vec2::splat(10.0));
+                    painter.rect(
+                        square,
+                        0.0,
+                        crate::theme::BACKGROUND,
+                        (2.0, colour),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+            }
+        }
+        if self.items.is_empty() {
+            painter.text(
+                inner.center(),
+                egui::Align2::CENTER_CENTER,
+                "No items yet",
+                egui::TextStyle::Body.resolve(ui.style()),
+                plain,
+            );
+        }
+    }
+
+    fn drag_items(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        to_screen: impl Fn([f64; 2]) -> egui::Pos2 + Copy,
+        to_box: impl Fn(egui::Pos2) -> [f64; 2],
+    ) {
+        let scale = to_screen([1.0, 0.0]).x - to_screen([0.0; 2]).x;
+        let selected = self.selected.and_then(|i| self.items.get(i));
+        let circle_at = |point: egui::Pos2| {
+            let item = selected?;
+            let circles = [
+                (
+                    Drag::Turn,
+                    Some(handle(item, to_screen(item.position), scale)),
+                ),
+                (Drag::TurnScoop, scoop_handle(item, to_screen)),
+            ];
+            let squares = scoop_squares(item).into_iter().flatten();
+            let squares = squares.map(|(drag, at)| (drag, Some(to_screen(at))));
+            let near = circles
+                .into_iter()
+                .chain(squares)
+                .filter_map(|(drag, circle)| {
+                    let distance = circle?.distance(point);
+                    (distance < 2.0 * HANDLE).then_some((drag, distance))
+                });
+            near.min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(drag, _)| drag)
+        };
+        // The item or finger scoop at a point, and what dragging it does. The last
+        // one is drawn on top, and items are above scoops.
+        let under = |point: egui::Pos2| {
+            let point = to_box(point);
+            let from = |middle: [f64; 2]| [point[0] - middle[0], point[1] - middle[1]];
+            let items = || self.items.iter().enumerate().rev();
+            let item = items()
+                .find(|(_, item)| is_inside(point, &item.placed()))
+                .map(|(i, item)| (i, Drag::Move(from(item.position))));
+            item.or_else(|| {
+                items().find_map(|(i, item)| {
+                    let is_in_scoop = is_inside(point, &item.scoop_outline()?);
+                    is_in_scoop.then_some((i, Drag::MoveScoop(from(item.scoop_position()?))))
+                })
+            })
+        };
+
+        if let Some(pointer) = response.hover_pos() {
+            let circle = circle_at(pointer);
+            if circle.is_some() || under(pointer).is_some() {
+                ui.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if self.dragging.is_none()
+                && let Some(circle) = circle
+            {
+                response.clone().on_hover_text(match circle {
+                    Drag::TurnScoop => "Drag to turn the finger scoop",
+                    Drag::StretchScoop => "Drag to change the length of the finger scoop",
+                    Drag::WidenScoop => "Drag to change the width of the finger scoop",
+                    _ => "Drag to turn the item",
+                });
+            }
+        }
+        if response.drag_started()
+            && let Some(start) = ui.input(|i| i.pointer.press_origin())
+        {
+            if let Some(circle) = circle_at(start) {
+                self.dragging = Some(circle);
+            } else {
+                (self.selected, self.dragging) = under(start).unzip();
+            }
+        } else if response.clicked()
+            && let Some(point) = response.interact_pointer_pos()
+            && circle_at(point).is_none()
+        {
+            self.selected = under(point).map(|(i, _)| i);
+        }
+        if !response.dragged() {
+            self.dragging = None;
+        }
+
+        let item = self.selected.and_then(|i| self.items.get_mut(i));
+        let pointer = response.interact_pointer_pos().map(to_box);
+        if let (Some(item), Some(pointer), Some(dragging)) = (item, pointer, self.dragging) {
+            let before = (item.position, item.turn, item.finger_scoop);
+            match dragging {
+                Drag::Move(offset) => {
+                    item.position = [pointer[0] - offset[0], pointer[1] - offset[1]];
+                    // Some of it has to stay in reach.
+                    let limits = [MAX_UNITS.length, MAX_UNITS.width].map(|n| f64::from(n) * 21.0);
+                    for (value, limit) in item.position.iter_mut().zip(limits) {
+                        *value = value.clamp(-limit, limit);
+                    }
+                }
+                Drag::Turn => {
+                    item.turn = direction(item.position, pointer);
+                }
+                Drag::MoveScoop(offset) => {
+                    let middle = [pointer[0] - offset[0], pointer[1] - offset[1]];
+                    move_scoop(item, middle);
+                }
+                Drag::TurnScoop => {
+                    let middle = item.scoop_position();
+                    if let Some((scoop, middle)) = item.finger_scoop.as_mut().zip(middle) {
+                        scoop.turn = direction(middle, pointer);
+                    }
+                }
+                Drag::StretchScoop | Drag::WidenScoop => {
+                    let middle = item.scoop_position();
+                    if let Some((scoop, middle)) = item.finger_scoop.as_mut().zip(middle) {
+                        let [x, y] = [pointer[0] - middle[0], pointer[1] - middle[1]];
+                        let (sin, cos) = scoop.turn.to_radians().sin_cos();
+                        if dragging == Drag::StretchScoop {
+                            let length = 2.0 * (x * cos + y * sin).abs();
+                            scoop.length = length.clamp(scoop.width, LONGEST_SCOOP);
+                        } else {
+                            let width = 2.0 * (y * cos - x * sin).abs();
+                            let widest = scoop.length.min(WIDEST_SCOOP);
+                            scoop.width = width.clamp(NARROWEST_FINGER_SCOOP, widest);
+                        }
+                    }
+                }
+            }
+            if (item.position, item.turn, item.finger_scoop) != before {
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    fn start_loading(&mut self, ctx: egui::Context) {
+        let (sender, receiver) = channel();
+        self.loading = Some(receiver);
+        self.error = None;
+        thread::spawn(move || {
+            let _repaint = RepaintOnDrop(ctx);
+            let sender = sender;
+            let path = dialog::ask_for_photo();
+            let loaded = path.and_then(|path| path.map(|path| load(&path)).transpose());
+            // Sending only fails if the app has closed.
+            let _ = sender.send(loaded);
+        });
+    }
+
+    /// Takes in a photo that has been read. Call this for every frame.
+    pub fn check_loading(&mut self) {
+        let Some(receiver) = &self.loading else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(Some(loaded))) => self.open(loaded),
+            Ok(Ok(None)) => {}
+            Ok(Err(message)) => self.error = Some(message),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.error = Some("Reading the photo stopped unexpectedly.".to_owned());
+            }
+        }
+        self.loading = None;
+    }
+
+    fn open(&mut self, loaded: Loaded) {
+        self.import = Some(PhotoImport::new(loaded, self.photo_settings));
+    }
+}
+
+/// Size of the circles for turning an item and its finger scoop.
+const HANDLE: f32 = 7.0;
+
+/// Where the circle for turning an item goes, past the end of its length.
+fn handle(item: &Item, middle: egui::Pos2, scale: f32) -> egui::Pos2 {
+    let (sin, cos) = item.turn.to_radians().sin_cos();
+    let reach = (item.outline_length() * item.scale / 2.0) as f32 * scale;
+    // Inside the end, so that it stays on screen when the item fills the box.
+    let reach = (reach - 2.0 * HANDLE).max(3.0 * HANDLE);
+    middle + egui::vec2(cos as f32, -sin as f32) * reach
+}
+
+/// Where the circle for turning a finger scoop goes, inside one end.
+fn scoop_handle(item: &Item, to_screen: impl Fn([f64; 2]) -> egui::Pos2) -> Option<egui::Pos2> {
+    let [x, y] = item.scoop_position()?;
+    let FingerScoop { turn, length, .. } = item.finger_scoop?;
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let reach = length / 2.0;
+    let (middle, end) = (
+        to_screen([x, y]),
+        to_screen([x + reach * cos, y + reach * sin]),
+    );
+    let way = end - middle;
+    Some(middle + way.normalized() * (way.length() - 2.0 * HANDLE).max(3.0 * HANDLE))
+}
+
+/// Where the squares for changing the size of a finger scoop go in the box: on
+/// the end without the circle, and on one side.
+fn scoop_squares(item: &Item) -> Option<[(Drag, [f64; 2]); 2]> {
+    let [x, y] = item.scoop_position()?;
+    let scoop = item.finger_scoop?;
+    let (sin, cos) = scoop.turn.to_radians().sin_cos();
+    let (end, side) = (scoop.length / 2.0, scoop.width / 2.0);
+    Some([
+        (Drag::StretchScoop, [x - end * cos, y - end * sin]),
+        (Drag::WidenScoop, [x - side * sin, y + side * cos]),
+    ])
+}
+
+/// The angle from one point to another, in degrees. Straight is easy to hit.
+fn direction(from: [f64; 2], to: [f64; 2]) -> f64 {
+    let turn = (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees();
+    let straight = (turn / 90.0).round() * 90.0;
+    let is_near = (turn - straight).abs() < 3.0;
+    (if is_near { straight } else { turn }).rem_euclid(360.0)
+}
+
+/// Where the middle of a finger scoop can go on an item's outline, so that it
+/// stays beside the item.
+fn scoop_limits(item: &Item) -> [[f64; 2]; 2] {
+    let width = item.finger_scoop.map_or(0.0, |scoop| scoop.width);
+    let past = width / 2.0 / item.scale;
+    let [min, max] = bounds(&item.outline);
+    [min.map(|v| v - past), max.map(|v| v + past)]
+}
+
+/// Moves the middle of an item's finger scoop to a point in the box.
+fn move_scoop(item: &mut Item, to: [f64; 2]) {
+    let [min, max] = scoop_limits(item);
+    let [x, y] = [to[0] - item.position[0], to[1] - item.position[1]];
+    let (sin, cos) = item.turn.to_radians().sin_cos();
+    let position = [x * cos + y * sin, y * cos - x * sin];
+    if let Some(scoop) = &mut item.finger_scoop {
+        scoop.position = [0, 1].map(|i| (position[i] / item.scale).clamp(min[i], max[i]));
+    }
+}
+
+/// A labelled box for an angle.
+fn degrees_box(ui: &mut egui::Ui, name: &str, turn: &mut f64) -> egui::Response {
+    let label = ui.label(name);
+    let mut value = *turn;
+    let number = egui::DragValue::new(&mut value).max_decimals(1).suffix("°");
+    let response = ui.add(number).labelled_by(label.id);
+    if response.changed() {
+        *turn = value.rem_euclid(360.0);
+    }
+    response
+}
+
+fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
+    let edge = |pick: fn(f64, f64) -> f64| {
+        [0, 1].map(|axis| points.iter().map(|p| p[axis]).reduce(pick).unwrap_or(0.0))
+    };
+    [edge(f64::min), edge(f64::max)]
+}
+
+#[cfg(test)]
+impl ShadowForm {
+    pub fn open_for_test(&mut self, loaded: Loaded) {
+        self.open(loaded);
+    }
+
+    pub fn cancel_loading_for_test(&mut self) {
+        let (sender, receiver) = channel();
+        sender.send(Ok(None)).unwrap();
+        self.loading = Some(receiver);
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+}
