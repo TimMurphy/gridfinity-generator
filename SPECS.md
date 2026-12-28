@@ -79,12 +79,12 @@ There will not be a command-line version.
 - To use another slicer, change the system's default app for 3MF files.
 - If no app is registered for 3MF files, it says so. It does not fall back to an archive manager, which could open them because they are also ZIP files.
 - Always sends 3MF, as its units are certain.
-- Looks up and starts the slicer with `gio`, which is part of GLib. The slicer keeps running when the app closes.
+- On Linux it looks up and starts the slicer with `gio`, which is part of GLib. On macOS it uses the `open` command, and on Windows it does the same as double-clicking the file. The slicer keeps running when the app closes.
+- If no app is registered, Windows may ask which one to use instead.
 - The slicer decides whether to open a new window or use one that is already open.
-- Sent files go in `~/.cache/gridfinity-generator/sent`, which Flatpak slicers can read. Each one gets its own folder, so sending a part again never replaces a file that was changed in the slicer. Files older than a week are deleted at the next send, unless they have been changed.
-- Gives up with an error if `gio` does not respond within 5 seconds, so that it cannot stop the app from closing.
+- Sent files go in `gridfinity-generator/sent` in the system's cache folder: `~/.cache` on Linux, which Flatpak slicers can read, `~/Library/Caches` on macOS and `%LOCALAPPDATA%` on Windows. Each one gets its own folder, so sending a part again never replaces a file that was changed in the slicer. Files older than a week are deleted at the next send, unless they have been changed.
+- Waits at most 5 seconds for the system each time, so that it cannot stop the app from closing. After that, Linux gives an error. Windows and macOS may still be starting a large slicer, so there it counts as sent.
 - Slicers installed as Snaps probably cannot read the sent file, as Snaps have no access to hidden folders such as `~/.cache`. Save the part and open it there instead. This has not been tested.
-- Linux only for now.
 
 ### Settings
 
@@ -343,11 +343,11 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 | Windows | x86-64             | `.zip` with the program      |
 | macOS   | x86-64 and Apple's | `.zip` with one app for both |
 
-- The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later.
+- The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later. The Windows version does not need the Visual C++ runtime to be installed.
 - Each file has a `licences` folder with the licences of the app, of every library in it and of Rust's own library. The list is made for each release, and a library with a licence that is not in [about.toml](.github/licences/about.toml) stops it.
 - The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
 - The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
-- **Send to slicer** does not work on Windows and macOS yet, and says so when it is used.
+- Before a release, all tests also run on Windows and macOS. There, a stand-in for a slicer is registered for 3MF files, to check that **Send to slicer** opens it with the file.
 - Pull requests that change the release or the libraries build the files as well, but do not publish them.
 
 ## Quality

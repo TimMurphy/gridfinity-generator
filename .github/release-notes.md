@@ -15,6 +15,6 @@ There is no installer. Unpack the file and run the program in it.
 - **Windows:** the program is not signed, so Windows may warn about it. Choose **More info**, then **Run anyway**.
 - **macOS:** the app is not signed by a known developer, so macOS stops it the first time. Go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
-**Send to slicer** only works on Linux for now. On Windows and macOS, save the part and open the file in your slicer.
+**Send to slicer** uses the default app for 3MF files, so set that to your slicer.
 
 The licences of the app and of the libraries in it are in the `licences` folder. On macOS that is inside the app, in `Contents/Resources`. `SHA256SUMS` has the checksums of the files.

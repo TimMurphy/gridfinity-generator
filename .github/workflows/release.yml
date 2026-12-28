@@ -16,6 +16,9 @@ on:
       - .github/licences/**
       # Other libraries can have other licences, or fail to build somewhere.
       - Cargo.lock
+      # This has a version for each system.
+      - crates/desktop/src/slicer.rs
+      - crates/desktop/src/slicer/**
 
 permissions:
   contents: read
@@ -101,6 +104,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # CI only tests on Linux.
+  test:
+    name: Test on ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+          - name: macOS
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      # Stands in for a slicer, and copies the file that it is given.
+      - name: Register an app for 3MF files on Windows
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          $copy = Join-Path $env:RUNNER_TEMP "sent.3mf"
+          $classes = "HKCU:\Software\Classes"
+          New-Item -Path "$classes\.3mf" -Value "Test.Slicer" -Force
+          New-Item -Path "$classes\Test.Slicer\shell\open\command" -Force `
+            -Value "cmd.exe /c copy /y `"%1`" `"$copy`""
+          "TEST_SLICER_OUTPUT=$copy" >> $env:GITHUB_ENV
+      - name: Register an app for 3MF files on macOS
+        if: matrix.name == 'macOS'
+        run: |
+          copy="$RUNNER_TEMP/sent.3mf"
+          app="$RUNNER_TEMP/TestSlicer.app"
+          osacompile -o "$app" \
+            -e 'on open theFiles' \
+            -e "do shell script \"cp \" & quoted form of POSIX path of (item 1 of theFiles) & \" '$copy'\"" \
+            -e 'end open'
+          plutil -replace CFBundleIdentifier -string io.github.timmurphy.test-slicer "$app/Contents/Info.plist"
+          plutil -replace CFBundleDocumentTypes -json \
+            '[{"CFBundleTypeExtensions": ["3mf"], "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Owner"}]' \
+            "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          echo "TEST_SLICER_OUTPUT=$copy" >> "$GITHUB_ENV"
+      - name: Send to the registered app
+        run: cargo test --locked --package gridfinity-desktop -- --ignored --exact slicer::tests::sends_to_the_registered_app
+
   build:
     name: Build for ${{ matrix.name }}
     needs: [version, licences]
@@ -125,6 +181,9 @@ jobs:
       TARGETS: ${{ matrix.targets }}
       # The oldest macOS for Apple's own processors.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Without this, the program needs Microsoft's Visual C++ runtime, which not
+      # every PC has.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
         with:
@@ -162,6 +221,10 @@ jobs:
         if: matrix.name == 'Windows'
         run: |
           name=gridfinity-generator-$VERSION-windows-x86_64
+          if grep -qi 'vcruntime140' "target/$TARGETS/release/gridfinity-desktop.exe"; then
+            echo "::error::The program needs the Visual C++ runtime."
+            exit 1
+          fi
           mkdir -p "$name" dist
           cp "target/$TARGETS/release/gridfinity-desktop.exe" "$name/gridfinity-generator.exe"
           cp -r README.md licences "$name"
@@ -208,7 +271,7 @@ jobs:
   release:
     name: Publish the release
     if: github.event_name == 'workflow_dispatch'
-    needs: [version, build]
+    needs: [version, test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
