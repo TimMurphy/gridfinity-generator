@@ -10,9 +10,13 @@ It makes three kinds of part, at a size you choose and with a 3D preview:
 
 Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 
-**Status:** all of the above works. There are no packages to install yet, so you have to build it yourself. Shadow boxes have not been tested much with real photos, so print a small one first.
+**Status:** all of the above works. Only the Linux version has been tested. Shadow boxes have not been tested much with real photos, so print a small one first.
 
 See [SPECS.md](SPECS.md) for the design, dimensions and supported platforms.
+
+## Download
+
+Get the file for your system from the [latest release](https://github.com/TimMurphy/gridfinity-generator/releases/latest), unpack it and run the program in it. The Windows and macOS versions are built automatically, and nobody has run them yet.
 
 ## Development
 
@@ -35,6 +39,13 @@ Without the app, write a hollow 1x1 bin, three units high with a stacking lip, t
 ```sh
 cargo run --example export_bin
 ```
+
+### Release a new version
+
+1. Change `version` in [Cargo.toml](Cargo.toml), run `cargo check` to update `Cargo.lock`, and merge that into `main`.
+2. On GitHub, go to **Actions > Release > Run workflow**, and type the same version.
+
+This builds the app for Linux, Windows and macOS, and publishes the files with the notes in [release-notes.md](.github/release-notes.md) and a list of the merged pull requests.
 
 ## Licence
 

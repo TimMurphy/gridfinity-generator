@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "gridfinity"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "epaint_default_fonts",
  "harfrust",
@@ -1303,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "gridfinity-desktop"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "eframe",
  "egui_kittest",

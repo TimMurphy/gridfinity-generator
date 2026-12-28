@@ -2,6 +2,9 @@
 members = ["crates/desktop", "crates/gridfinity"]
 resolver = "3"
 
+[workspace.package]
+version = "0.0.1"
+
 # Reading photos and building parts are too slow without this.
 [profile.dev.package.gridfinity]
 opt-level = 2

@@ -11,8 +11,8 @@ What Gridfinity Generator does, and the decisions behind it. See the [README](RE
 
 | Platform              | Plan                      |
 | --------------------- | ------------------------- |
-| Linux                 | First version             |
-| Windows and macOS     | Likely later              |
+| Linux                 | Released and tested       |
+| Windows and macOS     | Released but not tested   |
 | WebAssembly (browser) | Possible, but less likely |
 
 There will not be a command-line version.
@@ -330,6 +330,24 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
 - OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes, and for a 4 × 2 × 3 shadow box with overlapping pockets.
+
+## Releases
+
+- The first version is 0.0.1. The app and the library share one version, in `Cargo.toml`.
+- A release is started by hand on GitHub, with its version. It stops if that is not the version in `Cargo.toml`, if it has been released already, or if it is not made from `main`.
+- Each release has a tag such as `v0.0.1`, checksums and one file for each system:
+
+| System  | Processor          | File                         |
+| ------- | ------------------ | ---------------------------- |
+| Linux   | x86-64             | `.tar.gz` with the program   |
+| Windows | x86-64             | `.zip` with the program      |
+| macOS   | x86-64 and Apple's | `.zip` with one app for both |
+
+- The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later.
+- The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
+- The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
+- **Send to slicer** does not work on Windows and macOS yet, and says so when it is used.
+- Pull requests that change the release build the files as well, but do not publish them.
 
 ## Quality
 

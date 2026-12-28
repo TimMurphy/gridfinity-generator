@@ -1,6 +1,6 @@
 [package]
 name = "gridfinity-desktop"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Desktop app for generating Gridfinity storage parts"
 license = "MIT"

@@ -1,5 +1,8 @@
 //! Desktop app for generating Gridfinity storage parts.
 
+// Without this, Windows opens a terminal as well. Debug builds keep it for messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod dialog;
 mod fonts;
