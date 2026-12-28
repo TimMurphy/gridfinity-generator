@@ -9,11 +9,11 @@ What Gridfinity Generator does, and the decisions behind it. See the [README](RE
 
 ## Platforms
 
-| Platform                  | Plan                      |
-| ------------------------- | ------------------------- |
-| Linux                     | First version             |
-| Windows and macOS         | Likely later              |
-| WebAssembly (browser)     | Possible, but less likely |
+| Platform              | Plan                      |
+| --------------------- | ------------------------- |
+| Linux                 | First version             |
+| Windows and macOS     | Likely later              |
+| WebAssembly (browser) | Possible, but less likely |
 
 There will not be a command-line version.
 
@@ -116,12 +116,12 @@ The foot, stacking lip and baseplate dimensions match [gridfinity-rebuilt-opensc
 
 A solid 1x1 foot. It is 35.6 mm wide at the bottom and 41.5 mm at the top.
 
-| Part of the foot, bottom to top | Height                          |
-| ------------------------------- | ------------------------------- |
-| 45 degree chamfer               | 0.8 mm                          |
-| Straight wall                   | 1.8 mm                          |
-| 45 degree chamfer               | 2.15 mm                         |
-| Total                           | 4.75 mm                         |
+| Part of the foot, bottom to top | Height  |
+| ------------------------------- | ------- |
+| 45 degree chamfer               | 0.8 mm  |
+| Straight wall                   | 1.8 mm  |
+| 45 degree chamfer               | 2.15 mm |
+| Total                           | 4.75 mm |
 
 ### Hollow bin
 
@@ -157,23 +157,23 @@ A rim round the top of a bin that holds the feet of another bin. It runs round t
 
 An optional shelf along the whole of one inside wall, with space for one line or column of text.
 
-| Part of the tab                            | Size                                       |
-| ------------------------------------------ | ------------------------------------------ |
-| Sticks out from the inside wall            | 15.85 mm                                   |
-| Height of the front edge                   | 1.4 mm                                     |
-| Slope of the underside                     | 36 degrees from level                      |
-| Raised text, recessed, with a stacking lip | 0.1 to 0.8 mm high                         |
-| Raised text, recessed, with no lip         | 0.1 to 1.2 mm high                         |
-| Raised text, top or bottom aligned         | 0.1 to 1 mm high                           |
-| Engraved text                              | 0.1 to 1.2 mm deep                         |
+| Part of the tab                            | Size                  |
+| ------------------------------------------ | --------------------- |
+| Sticks out from the inside wall            | 15.85 mm              |
+| Height of the front edge                   | 1.4 mm                |
+| Slope of the underside                     | 36 degrees from level |
+| Raised text, recessed, with a stacking lip | 0.1 to 0.8 mm high    |
+| Raised text, recessed, with no lip         | 0.1 to 1.2 mm high    |
+| Raised text, top or bottom aligned         | 0.1 to 1 mm high      |
+| Engraved text                              | 0.1 to 1.2 mm deep    |
 
 There are three positions. The top of the bin includes the stacking lip, if there is one.
 
-| Position                         | Top of the tab                   | Bins stack on it                 |
-| -------------------------------- | -------------------------------- | -------------------------------- |
-| Recessed                         | 1.2 mm below the height in units | Yes, with a stacking lip         |
-| Top aligned                      | Level with the top of the bin    | No                               |
-| Bottom aligned                   | 1.4 mm above the top of the bin  | No                               |
+| Position       | Top of the tab                   | Bins stack on it         |
+| -------------- | -------------------------------- | ------------------------ |
+| Recessed       | 1.2 mm below the height in units | Yes, with a stacking lip |
+| Top aligned    | Level with the top of the bin    | No                       |
+| Bottom aligned | 1.4 mm above the top of the bin  | No                       |
 
 - The depth and slope match gridfinity-rebuilt-openscad, which describes its tab as arbitrarily chosen. The other sizes are our own.
 - When recessed, the front edge lines up with the slope under a stacking lip, so the tab is the same with and without a lip.
@@ -192,11 +192,11 @@ There are three positions. The top of the bin includes the stacking lip, if ther
 
 An optional curve from one inside wall down to the floor, for sliding small parts out.
 
-| Part of the scoop                                       | Size                                                    |
-| ------------------------------------------------------- | ------------------------------------------------------- |
-| Shape                                                   | A quarter of a circle, along the whole side             |
-| Smallest radius                                         | 2 mm                                                    |
-| Largest radius                                          | 8.2 mm less than the height in units, but 20 mm at most |
+| Part of the scoop | Size                                                    |
+| ----------------- | ------------------------------------------------------- |
+| Shape             | A quarter of a circle, along the whole side             |
+| Smallest radius   | 2 mm                                                    |
+| Largest radius    | 8.2 mm less than the height in units, but 20 mm at most |
 
 - It is on the side opposite the label tab, or at the front if there is no tab, so the two never meet.
 - With a stacking lip, the wall above the scoop is thicker, up to the lip, and comes out level with the lip's edge. Nothing can catch under the lip there.
@@ -208,14 +208,14 @@ An optional curve from one inside wall down to the floor, for sliding small part
 
 A solid bin with a pocket in the shape of each item. The outside is the same as a hollow bin's.
 
-| Part of the shadow box                       | Size                                         |
-| -------------------------------------------- | -------------------------------------------- |
-| Solid top                                    | 1.2 mm below the height in units             |
-| Pocket depth                                 | 1 mm to 8.2 mm less than the height in units |
-| Space round each item                        | 0.5 mm, or 0 to 5 mm if changed              |
-| Edge of the solid top left uncut             | 0.5 mm                                       |
-| Width of a finger scoop                      | 20 mm, or 5 to 100 mm if changed             |
-| New scoop past the item, on each side        | 10 mm                                        |
+| Part of the shadow box                | Size                                         |
+| ------------------------------------- | -------------------------------------------- |
+| Solid top                             | 1.2 mm below the height in units             |
+| Pocket depth                          | 1 mm to 8.2 mm less than the height in units |
+| Space round each item                 | 0.5 mm, or 0 to 5 mm if changed              |
+| Edge of the solid top left uncut      | 0.5 mm                                       |
+| Width of a finger scoop               | 20 mm, or 5 to 100 mm if changed             |
+| New scoop past the item, on each side | 10 mm                                        |
 
 - The top is below the rim so that a bin can be stacked on it. It is at the same height with and without a stacking lip.
 - The first height unit stays solid under the pockets, as in a hollow bin.
@@ -242,13 +242,13 @@ A solid bin with a pocket in the shape of each item. The outside is the same as 
 
 An open frame with a socket for every grid square. It has no floor, unless it has [magnet holes](#magnet-holes) or [screw holes](#screw-holes). A socket is 36.3 mm wide at the bottom and 42 mm at the top, so neighbouring sockets meet in a sharp ridge.
 
-| Part of the socket, bottom to top | Height                            |
-| --------------------------------- | --------------------------------- |
-| Straight wall, for clearance      | 0.35 mm                           |
-| 45 degree chamfer                 | 0.7 mm                            |
-| Straight wall                     | 1.8 mm                            |
-| 45 degree chamfer                 | 2.15 mm                           |
-| Total                             | 5 mm                              |
+| Part of the socket, bottom to top | Height  |
+| --------------------------------- | ------- |
+| Straight wall, for clearance      | 0.35 mm |
+| 45 degree chamfer                 | 0.7 mm  |
+| Straight wall                     | 1.8 mm  |
+| 45 degree chamfer                 | 2.15 mm |
+| Total                             | 5 mm    |
 
 - The clearance keeps feet off the table, so that they rest on the upper slopes.
 - The ridge between two sockets is 0.25 mm taller than the space between two feet of a larger bin. The published dimensions have the same overlap. That part of the ridge is 0.5 mm wide or less, so it may not print fully, and a larger bin may sit up to 0.25 mm high.
@@ -257,15 +257,15 @@ An open frame with a socket for every grid square. It has no floor, unless it ha
 
 Optional round holes for magnets, four in every grid square. They go up from the bottom of a bin's feet, and down from the floor of a baseplate's sockets.
 
-| Magnet holes                                       | Size                                               |
-| -------------------------------------------------- | -------------------------------------------------- |
-| Default magnet                                     | 6 mm wide, 2 mm thick                              |
-| Magnet diameter allowed                            | 2 to 8 mm                                          |
-| Magnet thickness allowed                           | 0.5 to 5 mm                                        |
-| Diameter of the hole                               | 0.5 mm more than the magnet                        |
-| Depth of the hole                                  | 0.4 mm more than the magnet                        |
-| Middle of the hole                                 | 13 mm from the middle of the square, along X and Y |
-| Floor under a baseplate's holes                    | 1 mm                                               |
+| Magnet holes                    | Size                                               |
+| ------------------------------- | -------------------------------------------------- |
+| Default magnet                  | 6 mm wide, 2 mm thick                              |
+| Magnet diameter allowed         | 2 to 8 mm                                          |
+| Magnet thickness allowed        | 0.5 to 5 mm                                        |
+| Diameter of the hole            | 0.5 mm more than the magnet                        |
+| Depth of the hole               | 0.4 mm more than the magnet                        |
+| Middle of the hole              | 13 mm from the middle of the square, along X and Y |
+| Floor under a baseplate's holes | 1 mm                                               |
 
 - The default hole and its position match gridfinity-rebuilt-openscad. The limits and the floor are our own choices.
 - The holes stay in the same place whatever the size of the magnet, so that bins and baseplates always line up.
@@ -278,15 +278,15 @@ Optional round holes for magnets, four in every grid square. They go up from the
 
 Optional countersunk holes for screwing a baseplate down from above, one in the middle of every grid square. Only baseplates have them.
 
-| Screw holes                           | Size                                  |
-| ------------------------------------- | ------------------------------------- |
-| Default screw                         | 3 mm wide, with a head 6 mm wide      |
-| Screw diameter allowed                | 2 to 5 mm                             |
-| Head diameter allowed                 | 1 mm more than the screw, up to 12 mm |
-| Diameter of the hole                  | 0.4 mm more than the screw            |
-| Diameter of the countersink           | 0.5 mm more than the head             |
-| Slope of the countersink              | 45 degrees                            |
-| Floor under the countersink           | 1 mm or more                          |
+| Screw holes                 | Size                                  |
+| --------------------------- | ------------------------------------- |
+| Default screw               | 3 mm wide, with a head 6 mm wide      |
+| Screw diameter allowed      | 2 to 5 mm                             |
+| Head diameter allowed       | 1 mm more than the screw, up to 12 mm |
+| Diameter of the hole        | 0.4 mm more than the screw            |
+| Diameter of the countersink | 0.5 mm more than the head             |
+| Slope of the countersink    | 45 degrees                            |
+| Floor under the countersink | 1 mm or more                          |
 
 - The sizes are our own choices, for ordinary countersunk screws.
 - The head sits just below the floor of the socket, clear of the bins.
@@ -308,29 +308,3 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - Every shape must be watertight, with normals facing outwards and the right overall size and volume. Tests check this on the exported STL, as a slicer would read it.
 - Changes reach `main` through pull requests only.
 - CI must pass before merging: formatting, lint with warnings as errors, compile and all tests.
-
-## Roadmap
-
-### First milestone
-
-- [x] Export one solid 1x1 foot as STL
-- [x] Test that the mesh is watertight, its normals face outwards and its overall size is right
-
-### Next
-
-- [x] Linux desktop app: choose a size and save as STL
-- [x] 3D preview in the desktop app
-- [x] 3MF export
-- [x] Hollow 1x1 bins
-- [x] Bins larger than 1x1
-- [x] Baseplates
-
-### Later
-
-- [x] Send to slicer
-- [x] Stacking lip
-- [x] Label tabs
-- [x] Scoops
-- [x] Magnet holes
-- [x] Screw holes in baseplate
-- [x] Shadow boxes with photos
