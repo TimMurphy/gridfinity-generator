@@ -48,9 +48,9 @@ There will not be a command-line version.
 - The font starts as the system's sans-serif font, as given by `fc-match`. The list has every installed font family and a search box. It is read when first needed. If no fonts are found, the app uses one of its own.
 - Bold uses the family's bold font, or the weight setting of a variable font. Without bold, variable fonts are set to a regular weight. If a font has neither, the app says so and leaves the text out. Italic slants the letters if the family has no italic font, or only has one of the wrong weight.
 - Size is the height of capital letters, from 1 to 12 mm, starting at 5 mm. Text that does not fit is made smaller, and the app shows the size used.
-- Raised text has a height and engraved text a depth, starting at 0.6 mm. The most allowed depends on the position, the style and the stacking lip.
+- Raised text has a height and engraved text a depth, starting at 0.6 mm. The most allowed depends on the position, the style and the stacking lip. A larger choice is kept, and comes back when they allow it again.
 - Characters that the font does not have are left out, and the app lists them.
-- Hebrew and Arabic read from right to left, with any numbers and Latin letters among them from left to right.
+- Hebrew and Arabic read from right to left, with any numbers and Latin letters among them from left to right. Text can mix scripts, and each is shaped by its own rules.
 
 ### Shadow box controls
 
@@ -58,7 +58,7 @@ There will not be a command-line version.
 - Photos can be JPEG, PNG or WebP. They are turned the right way up, and made smaller if they are over 2,048 pixels on the longer side. HEIC, which iPhones use by default, is not supported: convert those photos first, or set the camera to "Most Compatible".
 - The photo is shown with a line round every item found. Once the paper is found, the photo is aligned: only the paper is shown, straight and as if seen from right above.
   - If the paper was not found, the whole photo is shown instead, with circles to drag to the corners of the paper. Items can be added once all four have been moved.
-  - **Sensitivity** finds paler items when it is higher, and leaves out more of the shadows when it is lower. It starts at 50%.
+  - **Sensitivity** finds paler items when it is higher, and leaves out more of the shadows when it is lower. It starts at 50%. Items that were left out by hand stay left out when this or the paper changes.
   - Clicking an item leaves it out, or puts it back.
   - An item that reaches the edge of the paper is pointed out, as part of it may be missing.
 - **Add items** puts the chosen items where there is space, and makes the box longer or wider if there is not enough. It never makes the box smaller.
@@ -87,7 +87,7 @@ There will not be a command-line version.
 
 ### 3D preview
 
-- Fills the window below the controls.
+- Fills the space beside the controls, or below them in a small window. A shadow box shares it with the plan.
 - Shows the same mesh that is saved, so what you see is what you print.
 - Updates as soon as the part or its size changes.
 - Starts with the whole part in view, seen from above and to one side, so that the inside is visible.
@@ -228,11 +228,14 @@ A solid bin with a pocket in the shape of each item. The outside is the same as 
 ### Shapes from photos
 
 - The paper is the largest bright area, if it has four corners. It has to be on a surface that is darker or more colourful than it is.
+- Paper with a covered corner, with an edge outside the photo, or with a dark item right across it is not found, rather than found with the wrong size.
 - The photo is flattened with the corners of the paper, at 4 samples for each millimetre. Whether the paper is upright or on its side is worked out from its corners, for a camera with about the field of view of a phone. This is right even when a steep angle makes the longer side look shorter.
-- Items are whatever is darker than the paper in any of red, green or blue. The paper may be brighter on one side than the other.
+- Items are whatever is darker than the paper in any of red, green or blue. The paper may be brighter on one side than the other, and an item may cover most of it.
+- The edge of an item is half way between its own colour and that of the paper, so dark and pale items come out the same size.
 - Holes in items are filled in. Anything under 25 mm² is ignored, as is the outer 3 mm of the paper.
 - Each item is turned so that its longest straight part, which may be up to 0.2 mm from a straight line, is along X or Y, and its longer side is along X. If that part is under a quarter of the size of the item, as for round items, the smallest rectangle round the item is used instead.
-- In made-up photos taken at an angle, with noise and uneven light, items come out within 0.65 mm of their real size. This has not been tested with real photos. Bent lines from wide lenses are not corrected.
+- In made-up photos taken at an angle, with noise and uneven light, items come out within 0.4 mm of their real size. This has not been tested with real photos.
+- Known limits: hard shadows, or light that is much stronger on one side, can give the wrong paper or extra items. Photos of 320 pixels or less give items that are too large. A steep angle with a zoomed or very wide lens can swap the paper's length and width. Bent lines from wide lenses are not corrected.
 
 ### Baseplate
 

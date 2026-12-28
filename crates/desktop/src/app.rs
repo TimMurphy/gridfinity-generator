@@ -12,7 +12,7 @@ use gridfinity::{
 use crate::dialog;
 use crate::label::LabelForm;
 use crate::part::{Colours, Part};
-use crate::preview::Preview;
+use crate::preview::{Preview, RepaintOnDrop};
 use crate::save::{Format, save_part};
 use crate::shadow::ShadowForm;
 use crate::slicer;
@@ -394,7 +394,7 @@ impl App {
             Kind::Bin => Part::Bin(BinOptions {
                 units: self.units,
                 stacking_lip: self.stacking_lip,
-                label_tab: self.label.label_tab(),
+                label_tab: self.label.label_tab(self.stacking_lip),
                 scoop: self.scoop.then_some(self.scoop_radius()),
                 magnet: self.magnet_holes.then_some(self.magnet),
             }),
@@ -449,10 +449,10 @@ impl App {
         self.busy = Some(receiver);
         self.outcome = None;
         thread::spawn(move || {
-            let outcome = work();
-            // This only fails if the app has closed.
-            let _ = sender.send(outcome);
-            ctx.request_repaint();
+            let _repaint = RepaintOnDrop(ctx);
+            let sender = sender;
+            // Sending only fails if the app has closed.
+            let _ = sender.send(work());
         });
     }
 
@@ -1171,6 +1171,89 @@ mod tests {
                 assert!(rect.top() >= end && rect.bottom() <= bottom, "{rect:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_item_moves_by_its_middle_in_a_large_box() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        type_units(&mut harness, "Length", "8");
+        type_units(&mut harness, "Width", "8");
+        harness.set_size(SMALLEST_WINDOW);
+        harness.run();
+        let plan = harness.get_by_label("Plan of the items").rect();
+        let scale = plan.shrink(8.0).size().min_elem() / 335.5;
+        let before = items(&harness)[1].clone();
+        let drag = |harness: &mut Harness<'_, App>, from: egui::Pos2, by: egui::Vec2| {
+            harness.drag_at(from);
+            harness.run();
+            harness.hover_at(from + by * 0.5);
+            harness.run();
+            harness.hover_at(from + by);
+            harness.run();
+            harness.drop_at(from + by);
+            harness.run();
+        };
+        let [x, y] = before.position.map(|v| v as f32 * scale);
+        let middle = plan.center() + egui::vec2(x, -y);
+        drag(&mut harness, middle, egui::vec2(20.0, 20.0));
+        let after = items(&harness)[1].clone();
+        assert!(after.position[0] > before.position[0] + 1.0);
+        assert_eq!(after.finger_scoop, before.finger_scoop);
+
+        // The square beside it does not make the scoop jump when it is taken.
+        let [x, y] = after.position.map(|v| v as f32 * scale);
+        let square = plan.center() + egui::vec2(x, 21.0 - y);
+        drag(&mut harness, square, egui::vec2(0.0, 8.0));
+        let wider = items(&harness)[1].clone();
+        let added = wider.finger_scoop.unwrap().width - after.finger_scoop.unwrap().width;
+        assert!((added - 16.0 / f64::from(scale)).abs() < 1.0, "{added}");
+    }
+
+    #[test]
+    fn the_text_depth_comes_back_with_its_style() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        let mut harness = harness(app);
+        let role = egui::accesskit::Role::TextInput;
+        harness.get_by_role_and_label(role, "Text").focus();
+        harness.run();
+        harness.get_by_role_and_label(role, "Text").type_text("M3");
+        harness.run();
+        harness.get_by_label("Engraved").click();
+        harness.run();
+        type_units(&mut harness, "Text depth", "1.2");
+        let depth = |harness: &Harness<'_, App>| {
+            let Part::Bin(options) = harness.state().part() else {
+                panic!("expected a bin");
+            };
+            options.label_tab.unwrap().text.unwrap().depth
+        };
+        assert_eq!(depth(&harness), 1.2);
+        harness.get_by_label("Raised").click();
+        harness.run();
+        assert_eq!(depth(&harness), 0.8);
+        harness.get_by_label("Engraved").click();
+        harness.run();
+        assert_eq!(depth(&harness), 1.2);
+    }
+
+    #[test]
+    fn work_that_fails_unexpectedly_is_reported_at_once() {
+        let mut app = App::default();
+        let ctx = egui::Context::default();
+        let (sender, receiver) = channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = sender.send(());
+        });
+        app.start(ctx, || panic!("this is part of a test"));
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the window was not repainted");
+        app.check_outcome();
+        assert!(matches!(app.outcome, Some(Err(_))));
+        assert!(app.busy.is_none());
     }
 
     #[test]

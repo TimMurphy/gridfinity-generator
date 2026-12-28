@@ -188,3 +188,9 @@ fn several_meshes_become_coloured_parts_of_one_object() {
         .collect();
     assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 4);
 }
+
+#[test]
+fn a_file_needs_a_part() {
+    let error = write_3mf(&[], Cursor::new(Vec::new())).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+}

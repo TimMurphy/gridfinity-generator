@@ -29,6 +29,8 @@ pub struct ShadowForm {
     items: Vec<Item>,
     /// The items that were deleted last, and their places in the list.
     deleted: Vec<(usize, Item)>,
+    /// What the plan shows, which is slow to work out for every frame.
+    planned: Vec<Planned>,
     selected: Option<usize>,
     clearance: f64,
     dragging: Option<Drag>,
@@ -39,6 +41,16 @@ pub struct ShadowForm {
     error: Option<String>,
 }
 
+/// An item in the plan, and what depends on it.
+struct Planned {
+    item: Item,
+    clearance: f64,
+    /// Where pockets have to stay.
+    space: Vec<[f64; 2]>,
+    pocket: Vec<Vec<[f64; 2]>>,
+    fits: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     /// How far the pointer is from the middle of the item, in millimetres.
@@ -47,10 +59,11 @@ enum Drag {
     /// How far the pointer is from the middle of the finger scoop.
     MoveScoop([f64; 2]),
     TurnScoop,
-    /// Makes the finger scoop longer or shorter at both ends.
-    StretchScoop,
-    /// Makes it wider or narrower on both sides.
-    WidenScoop,
+    /// Makes the finger scoop longer or shorter at both ends. This is how far the
+    /// end is past the pointer, in millimetres.
+    StretchScoop(f64),
+    /// Makes it wider or narrower on both sides, in the same way.
+    WidenScoop(f64),
 }
 
 impl Default for ShadowForm {
@@ -58,6 +71,7 @@ impl Default for ShadowForm {
         Self {
             items: Vec::new(),
             deleted: Vec::new(),
+            planned: Vec::new(),
             selected: None,
             clearance: 0.5,
             dragging: None,
@@ -330,15 +344,16 @@ impl ShadowForm {
 
     /// Fills `ui` with a plan of the box, for moving and turning the items.
     pub fn show_plan(&mut self, ui: &mut egui::Ui, options: &ShadowBoxOptions) {
-        let misfit = options.items.iter().any(|item| !options.fits(item));
-        if misfit {
+        self.update_plan(options);
+        if self.planned.iter().any(|planned| !planned.fits) {
             ui.colored_label(
                 ui.visuals().error_fg_color,
                 "The part of an item outside the box will be missing.",
             );
         }
         let (rect, response) =
-            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            // Not focusable, as items cannot be chosen with the keyboard.
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::CLICK | egui::Sense::DRAG);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), "Plan of the items")
         });
@@ -384,18 +399,20 @@ impl ShadowForm {
         painter.rect_stroke(outside, 3.75 * scale, stroke, egui::StrokeKind::Inside);
         line(&options.space(), 1.0, faint);
 
-        // Not `options`, which may be from before the last drag.
-        for (i, item) in self.items.iter().enumerate() {
+        // Dragging may have changed something.
+        self.update_plan(options);
+        for (i, planned) in self.planned.iter().enumerate() {
+            let item = &planned.item;
             let is_selected = self.selected == Some(i);
-            let colour = if !options.fits(item) {
+            let colour = if !planned.fits {
                 visuals.error_fg_color
             } else if is_selected {
                 highlight
             } else {
                 plain
             };
-            for outline in item.pocket(self.clearance) {
-                line(&outline, 1.0, colour);
+            for outline in &planned.pocket {
+                line(outline, 1.0, colour);
             }
             line(&item.placed(), if is_selected { 3.0 } else { 2.0 }, colour);
             if is_selected {
@@ -413,9 +430,8 @@ impl ShadowForm {
                     painter.line_segment([middle, handle], egui::Stroke::new(1.0, colour));
                     painter.circle(handle, HANDLE, crate::theme::BACKGROUND, (2.0, colour));
                 }
-                for (_, at) in scoop_squares(item).into_iter().flatten() {
-                    let square =
-                        egui::Rect::from_center_size(to_screen(at), egui::Vec2::splat(10.0));
+                for at in scoop_squares(item, to_screen).into_iter().flatten() {
+                    let square = egui::Rect::from_center_size(at, egui::Vec2::splat(10.0));
                     painter.rect(
                         square,
                         0.0,
@@ -437,6 +453,31 @@ impl ShadowForm {
         }
     }
 
+    /// Works out what has changed in the plan.
+    fn update_plan(&mut self, options: &ShadowBoxOptions) {
+        let (clearance, space) = (self.clearance, options.space());
+        self.planned.truncate(self.items.len());
+        for (i, item) in self.items.iter().enumerate() {
+            let last = self.planned.get(i);
+            if last.is_some_and(|last| {
+                last.item == *item && last.clearance == clearance && last.space == space
+            }) {
+                continue;
+            }
+            let planned = Planned {
+                item: item.clone(),
+                clearance,
+                space: space.clone(),
+                pocket: item.pocket(clearance),
+                fits: options.fits(item),
+            };
+            match self.planned.get_mut(i) {
+                Some(last) => *last = planned,
+                None => self.planned.push(planned),
+            }
+        }
+    }
+
     fn drag_items(
         &mut self,
         ui: &egui::Ui,
@@ -455,8 +496,17 @@ impl ShadowForm {
                 ),
                 (Drag::TurnScoop, scoop_handle(item, to_screen)),
             ];
-            let squares = scoop_squares(item).into_iter().flatten();
-            let squares = squares.map(|(drag, at)| (drag, Some(to_screen(at))));
+            // The squares may be past the edges of a small scoop, which must not
+            // jump there.
+            let [end, side] = scoop_size_at(item, to_box(point)).unwrap_or_default();
+            let scoop = item.finger_scoop;
+            let [length, width] = scoop.map_or([0.0; 2], |scoop| [scoop.length, scoop.width]);
+            let drags = [
+                Drag::StretchScoop(length / 2.0 - end),
+                Drag::WidenScoop(width / 2.0 - side),
+            ];
+            let squares = scoop_squares(item, to_screen).into_iter().flatten();
+            let squares = drags.into_iter().zip(squares.map(Some));
             let near = circles
                 .into_iter()
                 .chain(squares)
@@ -494,8 +544,8 @@ impl ShadowForm {
             {
                 response.clone().on_hover_text(match circle {
                     Drag::TurnScoop => "Drag to turn the finger scoop",
-                    Drag::StretchScoop => "Drag to change the length of the finger scoop",
-                    Drag::WidenScoop => "Drag to change the width of the finger scoop",
+                    Drag::StretchScoop(_) => "Drag to change the length of the finger scoop",
+                    Drag::WidenScoop(_) => "Drag to change the width of the finger scoop",
                     _ => "Drag to turn the item",
                 });
             }
@@ -544,19 +594,19 @@ impl ShadowForm {
                         scoop.turn = direction(middle, pointer);
                     }
                 }
-                Drag::StretchScoop | Drag::WidenScoop => {
-                    let middle = item.scoop_position();
-                    if let Some((scoop, middle)) = item.finger_scoop.as_mut().zip(middle) {
-                        let [x, y] = [pointer[0] - middle[0], pointer[1] - middle[1]];
-                        let (sin, cos) = scoop.turn.to_radians().sin_cos();
-                        if dragging == Drag::StretchScoop {
-                            let length = 2.0 * (x * cos + y * sin).abs();
-                            scoop.length = length.clamp(scoop.width, LONGEST_SCOOP);
-                        } else {
-                            let width = 2.0 * (y * cos - x * sin).abs();
-                            let widest = scoop.length.min(WIDEST_SCOOP);
-                            scoop.width = width.clamp(NARROWEST_FINGER_SCOOP, widest);
-                        }
+                Drag::StretchScoop(past) => {
+                    let size = scoop_size_at(item, pointer);
+                    if let Some((scoop, [end, _])) = item.finger_scoop.as_mut().zip(size) {
+                        let length = 2.0 * (end + past);
+                        scoop.length = length.clamp(scoop.width, LONGEST_SCOOP);
+                    }
+                }
+                Drag::WidenScoop(past) => {
+                    let size = scoop_size_at(item, pointer);
+                    if let Some((scoop, [_, side])) = item.finger_scoop.as_mut().zip(size) {
+                        let widest = scoop.length.min(WIDEST_SCOOP);
+                        let width = 2.0 * (side + past);
+                        scoop.width = width.clamp(NARROWEST_FINGER_SCOOP, widest);
                     }
                 }
             }
@@ -628,17 +678,35 @@ fn scoop_handle(item: &Item, to_screen: impl Fn([f64; 2]) -> egui::Pos2) -> Opti
     Some(middle + way.normalized() * (way.length() - 2.0 * HANDLE).max(3.0 * HANDLE))
 }
 
-/// Where the squares for changing the size of a finger scoop go in the box: on
-/// the end without the circle, and on one side.
-fn scoop_squares(item: &Item) -> Option<[(Drag, [f64; 2]); 2]> {
+/// Where the squares for changing the length and width of a finger scoop go: on
+/// the end without the circle, and on one side. They keep clear of the middle, so
+/// that a small item can still be dragged there.
+fn scoop_squares(
+    item: &Item,
+    to_screen: impl Fn([f64; 2]) -> egui::Pos2,
+) -> Option<[egui::Pos2; 2]> {
     let [x, y] = item.scoop_position()?;
     let scoop = item.finger_scoop?;
     let (sin, cos) = scoop.turn.to_radians().sin_cos();
     let (end, side) = (scoop.length / 2.0, scoop.width / 2.0);
-    Some([
-        (Drag::StretchScoop, [x - end * cos, y - end * sin]),
-        (Drag::WidenScoop, [x - side * sin, y + side * cos]),
-    ])
+    let middle = to_screen([x, y]);
+    let edges = [
+        [x - end * cos, y - end * sin],
+        [x - side * sin, y + side * cos],
+    ];
+    Some(edges.map(|edge| {
+        let way = to_screen(edge) - middle;
+        middle + way.normalized() * way.length().max(3.0 * HANDLE)
+    }))
+}
+
+/// How far a point in the box is from the middle of a finger scoop, towards the
+/// end and the side with the squares.
+fn scoop_size_at(item: &Item, point: [f64; 2]) -> Option<[f64; 2]> {
+    let middle = item.scoop_position()?;
+    let [x, y] = [point[0] - middle[0], point[1] - middle[1]];
+    let (sin, cos) = item.finger_scoop?.turn.to_radians().sin_cos();
+    Some([-(x * cos + y * sin), y * cos - x * sin])
 }
 
 /// The angle from one point to another, in degrees. Straight is easy to hit.

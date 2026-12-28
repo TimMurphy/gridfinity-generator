@@ -13,7 +13,7 @@ const LARGEST_SCOOP: f64 = 20.0;
 /// The largest radius of a scoop in a bin of this size. It ends below the rim,
 /// where a stacking lip has its upright edge.
 pub fn largest_scoop(units: BinUnits) -> f64 {
-    let space = f64::from(units.height - 1) * crate::UNIT_HEIGHT;
+    let space = f64::from(units.height.saturating_sub(1)) * crate::UNIT_HEIGHT;
     (space - crate::stacking_lip::EDGE).min(LARGEST_SCOOP)
 }
 

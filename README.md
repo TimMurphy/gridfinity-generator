@@ -1,8 +1,14 @@
 # Gridfinity Generator
 
-A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It will run on Linux first and create STL and 3MF files ready for 3D printing.
+A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It runs on Linux and saves STL and 3MF files ready for 3D printing, or sends them straight to your slicer.
 
-**Status:** early days. The Linux desktop app can turn photos of your tools into shadow boxes, which are solid bins with a pocket for each item. It can also save hollow bins, with optional stacking lips, label tabs and scoops, and baseplates as STL or 3MF, both with optional magnet holes, and baseplates with optional screw holes, at a size you choose, with a 3D preview. It can send them straight to your slicer.
+It makes three kinds of part, at a size you choose and with a 3D preview:
+
+- **Hollow bins**, with optional stacking lips, label tabs, scoops and magnet holes.
+- **Shadow boxes**: solid bins with a pocket for each of your tools, traced from photos of them on white A4 or Letter paper. Pockets have finger scoops, and the bins can have stacking lips and magnet holes.
+- **Baseplates**, with optional magnet and screw holes.
+
+**Status:** every feature on the first roadmap is done. There are no packages to install yet, so you have to build it yourself. Shadow boxes have not been tested much with real photos, so print a small one first.
 
 See [SPECS.md](SPECS.md) for the design, dimensions, supported platforms and roadmap.
 
@@ -13,7 +19,7 @@ The desktop app is in [crates/desktop](crates/desktop) and the geometry library 
 Run the app:
 
 ```sh
-cargo run
+cargo run --release
 ```
 
 Run the tests:

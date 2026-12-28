@@ -211,8 +211,22 @@ impl PhotoImport {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => None,
             };
-            let count = found.as_ref().map_or(0, |found| found.shapes.len());
-            self.left_out = vec![false; count];
+            // An item that was left out stays out, even if its outline has changed.
+            let last = self.found.take().and_then(|(_, found)| found);
+            let last = last.iter().flat_map(|found| &found.shapes);
+            let left_out: Vec<_> = last
+                .zip(&self.left_out)
+                .filter(|(_, left_out)| **left_out)
+                .map(|(shape, _)| shape.in_photo.clone())
+                .collect();
+            let is_left_out = |shape: &Shape| {
+                let count = shape.in_photo.len() as f64;
+                let sum = |axis: usize| shape.in_photo.iter().map(|p| p[axis]).sum::<f64>();
+                let middle = [sum(0) / count, sum(1) / count];
+                left_out.iter().any(|outline| is_inside(middle, outline))
+            };
+            let shapes = found.iter().flat_map(|found| &found.shapes);
+            self.left_out = shapes.map(is_left_out).collect();
             self.found = Some((*settings, found));
             self.aligned_texture = None;
             self.tracing = None;
@@ -464,6 +478,15 @@ pub mod tests {
         let square = [(215.0 + 26.0) * 2.0, (115.0 + 25.0) * 2.0];
         click(&mut harness, square, [700.0, 520.0]);
         assert_eq!(harness.state().import.left_out, [false, false]);
+    }
+
+    #[test]
+    fn items_stay_left_out_when_looking_again() {
+        let mut harness = harness(loaded());
+        harness.state_mut().import.left_out[0] = true;
+        harness.state_mut().import.settings.sensitivity = 60.0;
+        wait(&mut harness);
+        assert_eq!(harness.state().import.left_out, [true, false]);
     }
 
     #[test]

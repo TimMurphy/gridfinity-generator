@@ -29,15 +29,16 @@ const MARGIN: f64 = 0.5;
 /// The deepest pocket in a bin of this height. It leaves the bin's first height
 /// unit solid.
 pub fn deepest_pocket(units: BinUnits) -> f64 {
-    f64::from(units.height - 1) * UNIT_HEIGHT - RECESS
+    f64::from(units.height.saturating_sub(1)) * UNIT_HEIGHT - RECESS
 }
 
 /// An item, and the pocket it goes in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
-    /// The shape seen from above, as an anticlockwise line round zero.
+    /// The shape seen from above, as a line round zero.
     pub outline: Arc<[[f64; 2]]>,
-    /// Makes the shape larger or smaller. 1 is the size of the outline.
+    /// Makes the shape larger or smaller. 1 is the size of the outline. It has to be
+    /// more than 0.
     pub scale: f64,
     /// Where zero goes in the bin, from its middle.
     pub position: [f64; 2],
@@ -294,6 +295,17 @@ pub(crate) fn bounds(outline: &[[f64; 2]]) -> [[f64; 2]; 2] {
 fn grow(outline: &Contour, distance: f64) -> Vec<Contour> {
     if distance <= 0.0 {
         return vec![outline.clone()];
+    }
+    // A clockwise line would be taken for a hole.
+    let next = outline.iter().cycle().skip(1);
+    let twice_area: f64 = outline
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
+    let mut outline = outline.clone();
+    if twice_area < 0.0 {
+        outline.reverse();
     }
     let style = OutlineStyle::new(distance).line_join(LineJoin::Round(0.2));
     let shapes = outline.outline(&style).into_iter();

@@ -50,11 +50,17 @@ pub struct Shape {
 /// Distance from a phone's lens to its picture, for a picture with a longer side of
 /// 1. This is the usual main camera, at about 26 mm for 35 mm film.
 const FOCAL_LENGTH: f64 = 0.75;
+/// How much of the paper has to be inside its four corners. This is a little under 1
+/// for bent edges, but less than for paper with a corner covered.
+const FOUR_SIDED: f64 = 0.975;
 /// Samples of the paper along each millimetre.
 const RESOLUTION: f64 = 4.0;
 /// Ignored round the edge of the paper, in millimetres. The edge may be bent or
 /// its corners a little out.
 const BORDER: f64 = 3.0;
+/// How far to look for the full colour of an item from its edge, in samples. This is
+/// also the most that a pale edge of an item can be left out.
+const EDGE_REACH: usize = 3;
 /// The smallest shape to look for, in square millimetres.
 const SMALLEST: f64 = 25.0;
 /// How far a simplified line may be from the original, in millimetres.
@@ -99,7 +105,7 @@ impl Photo {
         let bright = |pixel: &[u8; 3]| usize::from(darkest(pixel)) > threshold;
         let mut waiting: Vec<bool> = self.pixels.iter().map(bright).collect();
 
-        let mut largest: Vec<usize> = Vec::new();
+        let mut areas: Vec<Vec<usize>> = Vec::new();
         for start in 0..waiting.len() {
             if !std::mem::take(&mut waiting[start]) {
                 continue;
@@ -121,14 +127,41 @@ impl Photo {
                     }
                 }
             }
-            if area.len() > largest.len() {
-                largest = area;
-            }
+            areas.push(area);
         }
+        areas.sort_by_key(|area| std::cmp::Reverse(area.len()));
+        let largest = areas.first()?;
+        let corners = self.corners_of(largest)?;
 
+        let whole = (self.width * self.height) as f64;
+        let size = area(&corners);
+        // All of its edges have to be in the photo.
+        let [right, bottom] = [self.width, self.height].map(|v| v as f64 - 1.0);
+        let is_at_edge = |[x, y]: &[f64; 2]| *x <= 1.0 || *y <= 1.0 || *x >= right || *y >= bottom;
+        if size < 0.05 * whole || size > 0.97 * whole || corners.iter().any(is_at_edge) {
+            return None;
+        }
+        // A dark item right across the paper leaves two areas that both have four
+        // corners, and so does the paper that they are part of.
+        let is_large = |area: &&Vec<usize>| 20 * area.len() > largest.len();
+        let parts: Vec<usize> = areas
+            .iter()
+            .take_while(is_large)
+            .flatten()
+            .copied()
+            .collect();
+        let is_part = parts.len() > largest.len()
+            && self
+                .corners_of(&parts)
+                .is_some_and(|around| area(&around) > 1.1 * size);
+        (!is_part).then(|| in_order(corners))
+    }
+
+    /// The corners of an area, given as places in `pixels`, if it has four.
+    fn corners_of(&self, pixels: &[usize]) -> Option<Corners> {
         // Only the ends of each row can be corners.
         let mut rows: HashMap<usize, [usize; 2]> = HashMap::new();
-        for at in largest {
+        for at in pixels {
             let (x, y) = (at % self.width, at / self.width);
             let ends = rows.entry(y).or_insert([x, x]);
             *ends = [ends[0].min(x), ends[1].max(x)];
@@ -139,12 +172,7 @@ impl Photo {
         });
         let outside = hull(points.map(|(x, y)| [x as f64, y as f64]).collect());
         let corners = largest_quadrilateral(&outside)?;
-        let whole = (self.width * self.height) as f64;
-        let area = area(&corners);
-        // All of its edges have to be in the photo.
-        let is_paper =
-            area > 0.05 * whole && area < 0.97 * whole && area > 0.9 * self::area(&outside);
-        is_paper.then(|| in_order(corners))
+        (area(&corners) > FOUR_SIDED * area(&outside)).then_some(corners)
     }
 
     /// The paper on its own, straight and seen from right above. Returns `None` if
@@ -186,6 +214,16 @@ impl Photo {
             if x.min(y) < border || x + border >= columns || y + border >= rows {
                 *value = 0.0;
             }
+        }
+
+        // The edge of an item is blurred, and goes half way between the colours on
+        // both sides of it. For a dark item that is well above the threshold.
+        let mut darkest = contrast.clone();
+        combine(&mut darkest, columns, rows, EDGE_REACH, |near| {
+            near.iter().copied().fold(0.0, f32::max)
+        });
+        for (value, darkest) in contrast.iter_mut().zip(darkest) {
+            *value *= threshold / (darkest / 2.0).max(threshold);
         }
 
         let mut lines: Vec<(f64, Contour)> = level_lines(&contrast, columns, rows, threshold)
@@ -369,9 +407,20 @@ fn contrast_with_paper(samples: &[[f32; 3]], columns: usize, rows: usize) -> Vec
         })
         .collect();
 
-    // Start with a bright colour, then fit a curve to whatever is close to it.
+    // Start with a bright colour near the edge, where there is paper even round a
+    // large item. Then fit a curve to whatever is close to it.
+    let from_edge = |i: usize| {
+        let (x, y) = (i % columns, i / columns);
+        x.min(y).min(columns - 1 - x).min(rows - 1 - y)
+    };
+    let margin = 2 * (BORDER * RESOLUTION) as usize;
+    let near_edge: Vec<usize> = some
+        .iter()
+        .copied()
+        .filter(|&i| from_edge(i) < margin)
+        .collect();
     let mut curves = [0, 1, 2].map(|channel| {
-        let mut values: Vec<f32> = some.iter().map(|&i| samples[i][channel]).collect();
+        let mut values: Vec<f32> = near_edge.iter().map(|&i| samples[i][channel]).collect();
         values.sort_by(f32::total_cmp);
         let bright = f64::from(values[values.len() * 4 / 5]).max(1.0);
         [bright, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -413,14 +462,27 @@ fn contrast_with_paper(samples: &[[f32; 3]], columns: usize, rows: usize) -> Vec
 
 /// Averages each value with its neighbours.
 fn blur(values: &mut [f32], columns: usize, rows: usize) {
-    const REACH: usize = 1;
+    combine(values, columns, rows, 1, |near| {
+        near.iter().sum::<f32>() / near.len() as f32
+    });
+}
+
+/// Replaces each value with a combination of those up to `reach` away, first along
+/// the rows and then along the columns.
+fn combine(
+    values: &mut [f32],
+    columns: usize,
+    rows: usize,
+    reach: usize,
+    with: impl Fn(&[f32]) -> f32,
+) {
     let mut line = Vec::new();
     let mut along = |start: usize, step: usize, count: usize| {
         line.clear();
         line.extend((0..count).map(|i| values[start + i * step]));
         for i in 0..count {
-            let near = &line[i.saturating_sub(REACH)..(i + REACH + 1).min(count)];
-            values[start + i * step] = near.iter().sum::<f32>() / near.len() as f32;
+            let near = &line[i.saturating_sub(reach)..(i + reach + 1).min(count)];
+            values[start + i * step] = with(near);
         }
     };
     for row in 0..rows {

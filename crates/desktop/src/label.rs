@@ -32,7 +32,8 @@ pub struct LabelForm {
     search: String,
     size: f64,
     style: TextStyle,
-    /// How far the text stands out or goes in.
+    /// How far the text stands out or goes in, as chosen. This can be more than the
+    /// tab allows.
     depth: f64,
     /// How the text came out for the last bin asked about.
     fit: Option<(BinOptions, TextFit)>,
@@ -62,7 +63,7 @@ impl Default for LabelForm {
 
 impl LabelForm {
     /// The chosen tab, or `None` if there is none.
-    pub fn label_tab(&self) -> Option<LabelTab> {
+    pub fn label_tab(&self, stacking_lip: bool) -> Option<LabelTab> {
         let text = match &self.font {
             Some((_, Ok(font))) => Some(TabText {
                 text: self.text.trim().to_owned(),
@@ -70,7 +71,7 @@ impl LabelForm {
                 size: self.size,
                 underlined: self.underlined,
                 style: self.style,
-                depth: self.depth,
+                depth: self.depth.min(self.deepest(stacking_lip)),
             }),
             _ => None,
         };
@@ -79,6 +80,11 @@ impl LabelForm {
             position: self.position,
             text: text.filter(|text| !text.text.is_empty()),
         })
+    }
+
+    /// The most that the text can stand out or go in.
+    fn deepest(&self, stacking_lip: bool) -> f64 {
+        deepest_text(self.position, self.style, stacking_lip)
     }
 
     /// Shows the controls for a tab that has been turned on.
@@ -144,16 +150,21 @@ impl LabelForm {
             TextStyle::Raised => "Text height",
             TextStyle::Engraved => "Text depth",
         };
-        let deepest = deepest_text(self.position, self.style, stacking_lip);
-        field(ui, name, |ui| {
-            let depth = egui::DragValue::new(&mut self.depth)
+        let deepest = self.deepest(stacking_lip);
+        let mut depth = self.depth.min(deepest);
+        let response = field(ui, name, |ui| {
+            let depth = egui::DragValue::new(&mut depth)
                 .range(SHALLOWEST_TEXT..=deepest)
                 .speed(0.01)
                 .max_decimals(2)
                 .suffix(" mm");
             ui.add(depth)
-        })
-        .on_hover_text(format!("Up to {deepest} mm"));
+        });
+        // Another style or position must not lose the choice.
+        if response.changed() {
+            self.depth = depth;
+        }
+        response.on_hover_text(format!("Up to {deepest} mm"));
         colour_button(ui, "Text colour", colour);
         self.load_font();
     }
