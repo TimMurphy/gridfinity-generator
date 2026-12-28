@@ -99,6 +99,11 @@ impl ShadowForm {
         }
     }
 
+    /// Whether there are items in the box, and no photo is being checked.
+    pub fn items_are_placed(&self) -> bool {
+        !self.items.is_empty() && self.import.is_none()
+    }
+
     /// Whether a file dialog may be open.
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
@@ -381,13 +386,14 @@ impl ShadowForm {
             [f64::from(point.x), f64::from(-point.y)]
         };
         self.drag_items(ui, &response, to_screen, to_box);
-        // Not while typing in a box, where these keys delete text.
-        let is_typing = ui.ctx().text_edit_focused();
+        // Not while typing in a box, where these keys delete text, or behind the help.
+        let is_elsewhere = ui.ctx().text_edit_focused()
+            || !ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
         let is_pressed =
             ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
         if let Some(selected) = self.selected.filter(|&i| i < self.items.len())
             && is_pressed
-            && !is_typing
+            && !is_elsewhere
         {
             self.delete(selected..selected + 1);
             ui.ctx().request_repaint();
