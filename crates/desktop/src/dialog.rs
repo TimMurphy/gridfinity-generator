@@ -25,6 +25,22 @@ pub fn ask_where_to_save(file_name: &str, format: Format) -> Result<Option<PathB
     }
 }
 
+/// Asks for a photo to open, in the same way as [`ask_where_to_save`].
+pub fn ask_for_photo() -> Result<Option<PathBuf>, String> {
+    take_error();
+    let path = rfd::FileDialog::new()
+        .set_title("Open photo")
+        .add_filter(
+            "Photos",
+            &["jpg", "jpeg", "png", "webp", "JPG", "JPEG", "PNG"],
+        )
+        .pick_file();
+    match (path, take_error()) {
+        (None, Some(error)) => Err(format!("Could not open the file dialog: {error}")),
+        (path, _) => Ok(path),
+    }
+}
+
 /// Prints warnings and errors, and notices when a dialog fails. `rfd` returns
 /// the same value for that as for cancelling, so its log is the only clue. It
 /// logs nothing if the desktop accepts the request but then shows no dialog, so

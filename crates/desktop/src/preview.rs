@@ -111,8 +111,8 @@ impl Preview {
     fn update_model(&mut self, ctx: &egui::Context, wanted: &Part) {
         let last = self.wanted.as_ref();
         if last != Some(wanted) {
-            // Changing only the label keeps the zoom.
-            if last.map(Part::without_label) != Some(wanted.without_label()) {
+            // Changing only the label or items keeps the zoom.
+            if last.map(Part::without_details) != Some(wanted.without_details()) {
                 self.view.zoom = 1.0;
             }
             self.wanted = Some(wanted.clone());
@@ -154,7 +154,8 @@ impl Preview {
     }
 }
 
-struct RepaintOnDrop(egui::Context);
+/// Shows what a thread has done, however it ends.
+pub struct RepaintOnDrop(pub egui::Context);
 
 impl Drop for RepaintOnDrop {
     fn drop(&mut self) {

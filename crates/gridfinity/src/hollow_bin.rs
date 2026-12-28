@@ -31,6 +31,18 @@ impl BinUnits {
         width: 1,
         height: 2,
     };
+
+    /// Panics if any size is less than in [`Self::MIN`].
+    pub(crate) fn check(self) {
+        let min = Self::MIN;
+        assert!(
+            self.length >= min.length && self.width >= min.width && self.height >= min.height,
+            "a bin must be at least {}x{}x{} units",
+            min.length,
+            min.width,
+            min.height
+        );
+    }
 }
 
 /// A choice of bin.
@@ -115,7 +127,7 @@ pub fn text_fit(options: &BinOptions) -> TextFit {
 }
 
 /// Corner radius of the inside of the walls.
-const INSIDE_RADIUS: f64 = FOOT_RADIUS - WALL_THICKNESS;
+pub(crate) const INSIDE_RADIUS: f64 = FOOT_RADIUS - WALL_THICKNESS;
 
 fn tab(options: &BinOptions) -> Option<Tab<'_>> {
     // The front edge of the tab must cover the slope under a stacking lip.
@@ -161,14 +173,7 @@ fn profile(options: &BinOptions) -> Vec<(f64, f64)> {
 
 fn build(options: &BinOptions, relief: Relief) -> Mesh {
     let units = options.units;
-    let min = BinUnits::MIN;
-    assert!(
-        units.length >= min.length && units.width >= min.width && units.height >= min.height,
-        "a hollow bin must be at least {}x{}x{} units",
-        min.length,
-        min.width,
-        min.height
-    );
+    units.check();
 
     let mut surface = Surface::default();
     let grid = Grid::new(units.length, units.width);

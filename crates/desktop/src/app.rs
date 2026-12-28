@@ -14,11 +14,12 @@ use crate::label::LabelForm;
 use crate::part::{Colours, Part};
 use crate::preview::Preview;
 use crate::save::{Format, save_part};
+use crate::shadow::ShadowForm;
 use crate::slicer;
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
 /// each way. The library has no upper limit.
-const MAX_UNITS: BinUnits = BinUnits {
+pub const MAX_UNITS: BinUnits = BinUnits {
     length: (1000.0 / GRID_PITCH) as u32,
     width: (1000.0 / GRID_PITCH) as u32,
     height: (1000.0 / UNIT_HEIGHT) as u32,
@@ -27,6 +28,7 @@ const MAX_UNITS: BinUnits = BinUnits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Bin,
+    ShadowBox,
     Baseplate,
 }
 
@@ -47,12 +49,15 @@ pub struct App {
     screw_holes: bool,
     /// As chosen, which can be a smaller head than this screw allows.
     screw: Screw,
-    /// Only bins use these.
+    /// Only hollow bins use these.
     stacking_lip: bool,
     scoop: bool,
     /// As chosen, which can be more than this bin allows.
     scoop_radius: f64,
     label: LabelForm,
+    /// Only shadow boxes use these.
+    shadow_lip: bool,
+    shadow: ShadowForm,
     colours: Colours,
     preview: Preview,
     /// Set while a part is being saved or sent, including while the save dialog
@@ -81,6 +86,8 @@ impl Default for App {
             scoop: false,
             scoop_radius: 10.0,
             label: LabelForm::default(),
+            shadow_lip: false,
+            shadow: ShadowForm::default(),
             colours: Colours::default(),
             preview: Preview::default(),
             busy: None,
@@ -93,9 +100,13 @@ impl Default for App {
 impl App {
     fn show(&mut self, ui: &mut egui::Ui) {
         self.check_outcome();
+        // Whatever the part, as saving has to wait for the file dialog.
+        self.shadow.check_loading();
 
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.kind, Kind::Bin, "Hollow bin");
+            ui.radio_value(&mut self.kind, Kind::ShadowBox, "Shadow box")
+                .on_hover_text("A solid bin with pockets in the shape of your items");
             ui.radio_value(&mut self.kind, Kind::Baseplate, "Baseplate");
             colour_button(ui, "Colour", &mut self.colours.body);
         });
@@ -107,13 +118,16 @@ impl App {
             units_box(ui, "Length", &mut units.length, min.length..=max.length);
             ui.label("×");
             units_box(ui, "Width", &mut units.width, min.width..=max.width);
-            if self.kind == Kind::Bin {
+            if self.kind != Kind::Baseplate {
                 ui.label("×");
                 units_box(ui, "Height", &mut units.height, min.height..=max.height);
             }
             ui.label("units");
         });
         ui.horizontal_wrapped(|ui| {
+            if self.kind == Kind::ShadowBox {
+                ui.checkbox(&mut self.shadow_lip, "Stacking lip");
+            }
             if self.kind == Kind::Bin {
                 ui.checkbox(&mut self.stacking_lip, "Stacking lip");
                 ui.checkbox(&mut self.label.tab, "Label tab");
@@ -142,6 +156,11 @@ impl App {
             self.label
                 .show(ui, &mut self.colours.text, self.stacking_lip);
         }
+        // Only one file dialog can be open at a time.
+        let is_free = self.busy.is_none() && !self.shadow.is_loading();
+        if self.kind == Kind::ShadowBox {
+            self.shadow.show(ui, self.units, self.busy.is_none());
+        }
         let part = self.part();
         if let Part::Bin(options) = &part {
             self.label.show_fit(ui, options);
@@ -155,12 +174,12 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for format in Format::ALL {
                 let button = egui::Button::new(format!("Save {}…", format.name()));
-                if ui.add_enabled(self.busy.is_none(), button).clicked() {
+                if ui.add_enabled(is_free, button).clicked() {
                     self.start_save(ui.ctx().clone(), format);
                 }
             }
             let button = egui::Button::new("Send to slicer");
-            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+            if ui.add_enabled(is_free, button).clicked() {
                 self.start_send(ui.ctx().clone());
             }
             if ui.button("Reset view").clicked() {
@@ -179,7 +198,27 @@ impl App {
         }
         ui.add_space(8.0);
 
-        self.preview.show(ui, &part, self.colours);
+        if self.kind != Kind::ShadowBox {
+            self.preview.show(ui, &part, self.colours);
+            return;
+        }
+        if self.shadow.show_photo(ui, &mut self.units, self.shadow_lip) {
+            return;
+        }
+        // The plan and the preview share the space, along its longer side.
+        let space = ui.available_rect_before_wrap();
+        let (plan, view) = if space.width() > space.height() {
+            space.split_left_right_at_fraction(0.5)
+        } else {
+            space.split_top_bottom_at_fraction(0.5)
+        };
+        let within = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
+        ui.scope_builder(within(view), |ui| {
+            self.preview.show(ui, &part, self.colours);
+        });
+        if let Part::ShadowBox(options) = &part {
+            ui.scope_builder(within(plan), |ui| self.shadow.show_plan(ui, options));
+        }
     }
 
     /// The chosen radius, or the most that fits in this bin.
@@ -243,6 +282,11 @@ impl App {
                 scoop: self.scoop.then_some(self.scoop_radius()),
                 magnet: self.magnet_holes.then_some(self.magnet),
             }),
+            Kind::ShadowBox => Part::ShadowBox(self.shadow.options(
+                self.units,
+                self.shadow_lip,
+                self.magnet_holes.then_some(self.magnet),
+            )),
             Kind::Baseplate => Part::Baseplate(BaseplateOptions {
                 units: BaseplateUnits {
                     length: self.units.length,
@@ -317,19 +361,22 @@ fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusi
 }
 
 /// A labelled box for typing a size to the nearest hundredth.
-fn millimetres_box(
+pub fn millimetres_box(
     ui: &mut egui::Ui,
     name: &str,
     value: &mut f64,
     range: RangeInclusive<f64>,
 ) -> egui::Response {
     let label = ui.label(name);
-    let number = egui::DragValue::new(value)
+    ui.add(millimetres(value, range)).labelled_by(label.id)
+}
+
+pub fn millimetres(value: &mut f64, range: RangeInclusive<f64>) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
         .range(range)
         .speed(0.05)
         .max_decimals(2)
-        .suffix(" mm");
-    ui.add(number).labelled_by(label.id)
+        .suffix(" mm")
 }
 
 /// A labelled box that opens a colour picker.
@@ -436,7 +483,7 @@ mod tests {
         harness.run();
         let scoop = |harness: &Harness<'_, App>| match harness.state().part() {
             Part::Bin(options) => options.scoop.unwrap(),
-            Part::Baseplate(_) => panic!("expected a bin"),
+            _ => panic!("expected a bin"),
         };
         assert_eq!(scoop(&harness), 10.0);
         type_units(&mut harness, "Scoop radius", "99");
@@ -506,7 +553,7 @@ mod tests {
 
         let head = |harness: &Harness<'_, App>| match harness.state().part() {
             Part::Baseplate(options) => options.screw.unwrap().countersink_diameter(),
-            Part::Bin(_) => panic!("expected a baseplate"),
+            _ => panic!("expected a baseplate"),
         };
         type_units(&mut harness, "Head diameter", "5");
         assert_eq!(head(&harness), 5.5);
@@ -536,7 +583,7 @@ mod tests {
             ..App::default()
         };
         let harness = Harness::builder()
-            .with_size([304.0, 468.0])
+            .with_size([304.0, 492.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in ["Screw holes", "Send to slicer", "Reset view"] {
             let rect = harness.get_by_label(name).rect();
@@ -545,6 +592,234 @@ mod tests {
                 "{name} {rect:?}"
             );
         }
+    }
+
+    fn shadow_box() -> Harness<'static, App> {
+        let mut app = App {
+            kind: Kind::ShadowBox,
+            ..App::default()
+        };
+        app.shadow
+            .open_for_test(crate::photo_import::tests::loaded());
+        let mut harness = harness(app);
+        for _ in 0..1000 {
+            harness.run();
+            if harness.query_by_label_contains("2 items").is_some() {
+                return harness;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the items were not found in time");
+    }
+
+    fn items(harness: &Harness<'_, App>) -> Vec<gridfinity::Item> {
+        harness.state().shadow.items().to_vec()
+    }
+
+    #[test]
+    fn items_from_a_photo_get_a_place_in_the_box() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        assert_eq!(items(&harness).len(), 2);
+        // A 100 mm bar needs a longer box, and the finger scoops a wider one.
+        let Part::ShadowBox(options) = harness.state().part() else {
+            panic!("expected a shadow box");
+        };
+        assert_eq!((options.units.length, options.units.width), (3, 3));
+        assert!(options.items.iter().all(|item| options.fits(item)));
+        assert_eq!(
+            harness.state().part().file_stem(),
+            "shadow-box-3x3x3-no-lip"
+        );
+        harness.get_by_label("Size: 125.5 × 125.5 × 21 mm");
+
+        // The next photo adds to them.
+        let app = harness.state_mut();
+        app.shadow
+            .open_for_test(crate::photo_import::tests::loaded());
+        for _ in 0..1000 {
+            harness.run();
+            if harness.query_by_label_contains("2 items").is_some() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        harness.get_by_label("Add items").click();
+        harness.run();
+        assert_eq!(items(&harness).len(), 4);
+        let Part::ShadowBox(options) = harness.state().part() else {
+            panic!("expected a shadow box");
+        };
+        assert!(options.items.iter().all(|item| options.fits(item)));
+    }
+
+    #[test]
+    fn a_photo_that_was_not_chosen_does_not_hold_up_other_parts() {
+        let mut app = App::default();
+        app.shadow.cancel_loading_for_test();
+        assert!(app.shadow.is_loading());
+        let harness = harness(app);
+        assert!(!harness.state().shadow.is_loading());
+    }
+
+    #[test]
+    fn typing_a_width_does_not_move_the_scoop() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        type_units(&mut harness, "Scoop along", "99");
+        let position =
+            |harness: &Harness<'_, App>| items(harness)[1].finger_scoop.unwrap().position;
+        let before = position(&harness);
+        type_units(&mut harness, "Scoop width", "5");
+        assert_eq!(position(&harness), before);
+        type_units(&mut harness, "Scoop width", "30");
+        assert_eq!(position(&harness), before);
+    }
+
+    #[test]
+    fn shadow_boxes_have_their_own_stacking_lip() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Shadow box").click();
+        harness.run();
+        harness.get_by_label("Size: 41.5 × 41.5 × 21 mm");
+        harness.get_by_label("Stacking lip").click();
+        harness.run();
+        harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
+        harness.get_by_label("Stacking lip").click();
+        harness.run();
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
+    }
+
+    #[test]
+    fn items_can_be_changed_and_removed() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        // The square was added last, so it is selected.
+        type_units(&mut harness, "Item length", "33");
+        type_units(&mut harness, "Pocket depth", "99");
+        type_units(&mut harness, "Turn", "45");
+        // New items have one, which can be taken away and put back.
+        assert!(items(&harness)[1].finger_scoop.is_some());
+        harness.get_by_label("Finger scoop").click();
+        harness.run();
+        assert_eq!(items(&harness)[1].finger_scoop, None);
+        assert!(harness.query_by_label("Scoop along").is_none());
+        harness.get_by_label("Finger scoop").click();
+        harness.run();
+        type_units(&mut harness, "Scoop along", "99");
+        type_units(&mut harness, "Scoop across", "-4");
+        type_units(&mut harness, "Scoop length", "70");
+        type_units(&mut harness, "Scoop width", "30");
+        type_units(&mut harness, "Scoop turn", "100");
+        type_units(&mut harness, "Turn", "50");
+        let item = items(&harness)[1].clone();
+        assert!((item.outline_length() * item.scale - 33.0).abs() < 0.01);
+        assert!((item.depth - 12.8).abs() < 1e-9);
+        assert_eq!(item.turn, 50.0);
+        let scoop = item.finger_scoop.unwrap();
+        let [along, across] = scoop.position.map(|v| v * item.scale);
+        assert!((along - 26.5).abs() < 0.01, "{along}");
+        assert!((across + 4.0).abs() < 0.01, "{across}");
+        // Turning the item leaves the scoop's own angle alone.
+        assert_eq!((scoop.length, scoop.width, scoop.turn), (70.0, 30.0, 100.0));
+
+        harness.get_by_label("Duplicate").click();
+        harness.run();
+        assert_eq!(items(&harness).len(), 3);
+        assert_eq!(items(&harness)[2].depth, item.depth);
+        harness.get_by_label("Remove").click();
+        harness.run();
+        assert_eq!(items(&harness).len(), 2);
+        assert!(harness.query_by_label("Remove").is_none());
+        harness.get_by_label("Click an item to change it.");
+    }
+
+    #[test]
+    fn items_can_be_dragged_and_turned() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        let plan = harness.get_by_label("Plan of the items").rect();
+        let scale = (plan.shrink(8.0).size() / egui::vec2(125.5, 125.5)).min_elem();
+        let at = |[x, y]: [f64; 2]| plan.center() + egui::vec2(x as f32, -y as f32) * scale;
+        let drag = |harness: &mut Harness<'_, App>, from: egui::Pos2, to: egui::Pos2| {
+            harness.drag_at(from);
+            harness.run();
+            harness.hover_at(from.lerp(to, 0.5));
+            harness.run();
+            harness.hover_at(to);
+            harness.run();
+            harness.drop_at(to);
+            harness.run();
+        };
+
+        let before = items(&harness)[0].position;
+        // Away from the circle for turning, which is near the right end.
+        let start = at(before);
+        drag(&mut harness, start, start + egui::vec2(10.0, 5.0) * scale);
+        let after = items(&harness)[0].position;
+        assert!(
+            (after[0] - before[0] - 10.0).abs() < 0.1,
+            "{before:?} {after:?}"
+        );
+        assert!(
+            (after[1] - before[1] + 5.0).abs() < 0.1,
+            "{before:?} {after:?}"
+        );
+        // The other one stays where it was, and this one is now selected.
+        type_units(&mut harness, "Turn", "0");
+        let end = items(&harness)[0].outline_length() / 2.0;
+        let handle = at([after[0] + end, after[1]]) - egui::vec2(14.0, 0.0);
+        drag(&mut harness, handle, at([after[0] + 1.0, after[1] + 30.0]));
+        assert_eq!(items(&harness)[0].turn, 90.0);
+
+        // The scoop went with the item, and kept its direction.
+        let before = items(&harness)[0].clone();
+        assert_eq!(before.finger_scoop.unwrap().turn, 90.0);
+        // The item's own circle is at the top, so use the scoop's side.
+        type_units(&mut harness, "Scoop turn", "0");
+        let middle = items(&harness)[0].scoop_position().unwrap();
+        let half = items(&harness)[0].finger_scoop.unwrap().length / 2.0;
+        // Between the squares and the circle.
+        let start = at([middle[0] - half + 5.0, middle[1] - 6.0]);
+        drag(&mut harness, start, start + egui::vec2(0.0, 12.0) * scale);
+        let after_drag = items(&harness)[0].clone();
+        let moved = after_drag.scoop_position().unwrap();
+        assert!((moved[0] - middle[0]).abs() < 0.1, "{middle:?} {moved:?}");
+        assert!(
+            (moved[1] - middle[1] + 12.0).abs() < 0.1,
+            "{middle:?} {moved:?}"
+        );
+        assert_eq!(after_drag.position, before.position);
+        let circle = at([moved[0] + half, moved[1]]) - egui::vec2(14.0, 0.0);
+        drag(&mut harness, circle, at([moved[0] + 20.0, moved[1] + 20.0]));
+        let turned = items(&harness)[0].clone();
+        assert!((turned.finger_scoop.unwrap().turn - 45.0).abs() < 0.5);
+        assert_eq!((turned.position, turned.turn), (before.position, 90.0));
+
+        // The squares change its size at both ends, and on both sides.
+        type_units(&mut harness, "Scoop turn", "0");
+        let end = at([moved[0] - half, moved[1]]);
+        drag(&mut harness, end, end - egui::vec2(8.0, 0.0) * scale);
+        let side = at([moved[0], moved[1] + 10.0]);
+        drag(&mut harness, side, side - egui::vec2(0.0, 5.0) * scale);
+        let scoop = items(&harness)[0].finger_scoop.unwrap();
+        assert!((scoop.length - 2.0 * half - 16.0).abs() < 0.1, "{scoop:?}");
+        assert!((scoop.width - 30.0).abs() < 0.1, "{scoop:?}");
+        let middle = items(&harness)[0].scoop_position().unwrap();
+        assert_eq!(middle, moved);
+
+        let warning = "The part of an item outside the box will be missing.";
+        assert!(harness.query_by_label(warning).is_none());
+        // Away from the handles, which are nearer the middle and the top.
+        let start = at([after[0], after[1] - 35.0]);
+        drag(&mut harness, start, start + egui::vec2(0.0, 50.0) * scale);
+        harness.get_by_label(warning);
     }
 
     /// An app with one font, so that tests do not depend on the system.
@@ -656,7 +931,7 @@ mod tests {
         let mut app = app_with_font();
         app.label.tab = true;
         let harness = Harness::builder()
-            .with_size([304.0, 468.0])
+            .with_size([304.0, 492.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in [
             "Underline",
@@ -667,7 +942,7 @@ mod tests {
         ] {
             let rect = harness.get_by_label(name).rect();
             assert!(
-                rect.right() <= 304.0 && rect.bottom() <= 354.0,
+                rect.right() <= 304.0 && rect.bottom() <= 378.0,
                 "{name} {rect:?}"
             );
         }
@@ -689,7 +964,7 @@ mod tests {
     #[test]
     fn every_control_fits_in_the_smallest_window() {
         let harness = Harness::builder()
-            .with_size([304.0, 468.0])
+            .with_size([304.0, 492.0])
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
@@ -710,7 +985,7 @@ mod tests {
         ] {
             let rect = node.rect();
             // The rest of the height is for the preview.
-            assert!(rect.right() <= 304.0 && rect.bottom() <= 228.0, "{rect:?}");
+            assert!(rect.right() <= 304.0 && rect.bottom() <= 252.0, "{rect:?}");
         }
     }
 

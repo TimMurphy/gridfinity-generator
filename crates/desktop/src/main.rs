@@ -5,9 +5,11 @@ mod dialog;
 mod fonts;
 mod label;
 mod part;
+mod photo_import;
 mod preview;
 mod renderer;
 mod save;
+mod shadow;
 mod slicer;
 #[cfg(test)]
 mod temp_dir;
@@ -22,7 +24,7 @@ fn main() -> eframe::Result {
             .with_title("Gridfinity Generator")
             .with_maximized(true)
             .with_inner_size([800.0, 600.0])
-            .with_min_inner_size([320.0, 484.0]),
+            .with_min_inner_size([320.0, 508.0]),
         ..Default::default()
     };
     eframe::run_native(
