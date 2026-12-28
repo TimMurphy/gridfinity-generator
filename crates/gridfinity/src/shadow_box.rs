@@ -101,20 +101,20 @@ impl Item {
     }
 
     /// A finger scoop straight across the middle of the item as it is now, which
-    /// goes past it on both sides.
-    pub fn scoop_across(&self) -> FingerScoop {
-        const RADIUS: f64 = FINGER_SCOOP_WIDTH / 2.0;
+    /// goes this far past it on both sides. It is at least as long as it is wide.
+    pub fn scoop_across(&self, width: f64, past_item: f64) -> FingerScoop {
+        let radius = width / 2.0;
         // How far the item reaches on both sides, within the width of the scoop.
         let mut reach: Option<[f64; 2]> = None;
         for i in 0..self.outline.len() {
             let next = (i + 1) % self.outline.len();
             let [a, b] = [i, next].map(|i| self.outline[i].map(|v| v * self.scale));
-            if a[0].max(b[0]) < -RADIUS || a[0].min(b[0]) > RADIUS {
+            if a[0].max(b[0]) < -radius || a[0].min(b[0]) > radius {
                 continue;
             }
             for [x, y] in [a, b] {
                 // Where the line meets the side of the scoop, if it ends outside.
-                let past = x - x.clamp(-RADIUS, RADIUS);
+                let past = x - x.clamp(-radius, radius);
                 let y = if past == 0.0 {
                     y
                 } else {
@@ -128,8 +128,8 @@ impl Item {
         FingerScoop {
             position: [0.0, (low + high) / 2.0 / self.scale],
             turn: (self.turn + 90.0).rem_euclid(360.0),
-            length: high - low + FINGER_SCOOP_WIDTH,
-            width: FINGER_SCOOP_WIDTH,
+            length: (high - low + 2.0 * past_item).max(width),
+            width,
         }
     }
 

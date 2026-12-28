@@ -8,7 +8,7 @@ It makes three kinds of part, at a size you choose and with a 3D preview:
 - **Shadow boxes**: solid bins with a pocket for each of your tools, traced from photos of them on white A4 or Letter paper. Pockets have finger scoops, and the bins can have stacking lips and magnet holes.
 - **Baseplates**, with optional magnet and screw holes.
 
-Press F1 in the app for help, including how to take a good photo.
+Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 
 **Status:** all of the above works. There are no packages to install yet, so you have to build it yourself. Shadow boxes have not been tested much with real photos, so print a small one first.
 

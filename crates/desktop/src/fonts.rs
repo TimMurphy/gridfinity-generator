@@ -151,6 +151,11 @@ impl FontList {
         Self { families, default }
     }
 
+    /// The place of a family in the list.
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.families.iter().position(|family| family.name == name)
+    }
+
     /// Only the font that is part of the app.
     pub fn built_in() -> Self {
         Self {

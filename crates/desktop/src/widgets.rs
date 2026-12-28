@@ -20,6 +20,62 @@ pub fn sidebar(ui: &mut Ui, area: egui::Rect, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Shows controls in rows of two, as in a sidebar.
+pub fn rows(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let mark = egui::UiStackInfo::default().with_tag(SIDEBAR);
+    let builder = egui::UiBuilder::new().ui_stack_info(mark);
+    ui.scope_builder(builder, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            add(ui);
+        });
+    });
+}
+
+/// Shows something over the rest of the window, with a title and a button to close
+/// it. Returns true once it should close.
+pub fn dialog(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bool {
+    /// The most width that is easy to read.
+    const WIDTH: f32 = 600.0;
+    /// The least space between it and the edges of the window.
+    const MARGIN: f32 = 16.0;
+
+    let modal = egui::Modal::new(egui::Id::unique(title))
+        .frame(theme::card().inner_margin(MARGIN))
+        .backdrop_color(Color32::from_black_alpha(180));
+    let response = modal.show(ctx, |ui| {
+        let space = ctx.content_rect().width() - 4.0 * MARGIN;
+        ui.set_width(space.min(WIDTH));
+        theme::make_roomy(ui);
+        let is_closed = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new(title).size(18.0));
+                let end = Layout::right_to_left(Align::Center);
+                ui.with_layout(end, |ui| ui.button("Close").clicked()).inner
+            })
+            .inner;
+        add(ui);
+        is_closed
+    });
+    response.inner || response.should_close()
+}
+
+/// Whether a key went down. Holding it sends more events, which do not count.
+pub fn is_pressed_once(
+    ctx: &egui::Context,
+    wanted: egui::Modifiers,
+    wanted_key: egui::Key,
+) -> bool {
+    let is_wanted = |event: &egui::Event| {
+        matches!(
+            event,
+            egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                if *key == wanted_key && modifiers.matches_exact(wanted)
+        )
+    };
+    ctx.input(|i| i.events.iter().any(is_wanted))
+}
+
 pub fn is_sidebar(ui: &Ui) -> bool {
     ui.stack().iter().any(|part| part.tags().contains(SIDEBAR))
 }

@@ -155,7 +155,7 @@ fn a_finger_scoop_curves_up_on_all_sides() {
     for turn in [0.0, 33.0, 90.0] {
         let mut item = item(&rectangle(60.0, 6.0), [1.0, 2.0], turn, 5.0);
         let plain = cut_out(&options([2, 2, 3], true, vec![item.clone()]));
-        let scoop = item.scoop_across();
+        let scoop = item.scoop_across(20.0, 10.0);
         assert_near(scoop.length, 26.0, 1e-9);
         assert_near(scoop.turn, turn + 90.0, 1e-9);
         item.finger_scoop = Some(scoop);
@@ -184,7 +184,7 @@ fn a_long_finger_scoop_has_no_steps_at_its_edge() {
     let plain = cut_out(&options([2, 2, 3], false, vec![item.clone()]));
     item.finger_scoop = Some(FingerScoop {
         length: 60.0,
-        ..item.scoop_across()
+        ..item.scoop_across(20.0, 10.0)
     });
     let options = options([2, 2, 3], false, vec![item]);
     let mesh = check(&options);
@@ -213,7 +213,7 @@ fn finger_scoops_can_be_narrow_or_wide() {
         item.finger_scoop = Some(FingerScoop {
             length: width + 6.0,
             width,
-            ..item.scoop_across()
+            ..item.scoop_across(20.0, 10.0)
         });
         let options = options([2, 2, 3], false, vec![item]);
         let expected = PI * width * width / 4.0 * 5.0 / 2.0;
@@ -257,7 +257,7 @@ fn a_finger_scoop_follows_the_item_but_keeps_its_direction() {
 fn a_finger_scoop_meets_a_shallower_pocket() {
     // The far pocket covers one whole end of the scoop, and is half as deep.
     let mut deep = item(&rectangle(60.0, 6.0), [0.0; 2], 0.0, 8.0);
-    deep.finger_scoop = Some(deep.scoop_across());
+    deep.finger_scoop = Some(deep.scoop_across(20.0, 10.0));
     let shallow = item(&rectangle(40.0, 14.0), [0.0, 10.0], 0.0, 4.0);
     let both = options([2, 2, 3], false, vec![deep.clone(), shallow]);
     let one = options([2, 2, 3], false, vec![deep]);

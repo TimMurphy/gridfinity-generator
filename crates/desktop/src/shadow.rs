@@ -5,8 +5,8 @@ use std::thread;
 
 use eframe::egui;
 use gridfinity::{
-    BinUnits, FingerScoop, Item, Magnet, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
-    ShadowBoxOptions, Shape, deepest_pocket,
+    BinUnits, FINGER_SCOOP_WIDTH, FingerScoop, Item, Magnet, NARROWEST_FINGER_SCOOP,
+    SHALLOWEST_POCKET, ShadowBoxOptions, Shape, deepest_pocket,
 };
 
 use crate::app::{MAX_UNITS, millimetres, millimetres_box};
@@ -15,13 +15,41 @@ use crate::photo_import::{Choice, Loaded, PhotoImport, PhotoSettings, is_inside,
 use crate::preview::RepaintOnDrop;
 use crate::widgets::{field, half_row, section, switch};
 
-/// Space to leave between items that are placed automatically.
-const GAP: f64 = 3.0;
 /// The longest and widest finger scoops that the app offers.
 const LONGEST_SCOOP: f64 = 500.0;
-const WIDEST_SCOOP: f64 = 100.0;
-/// The most space round an item that the app offers.
-const MAX_CLEARANCE: f64 = 5.0;
+pub const WIDEST_SCOOP: f64 = 100.0;
+/// The space round an item that the app offers.
+pub const CLEARANCES: std::ops::RangeInclusive<f64> = 0.0..=5.0;
+
+/// How items start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NewItems {
+    pub depth: f64,
+    pub finger_scoop: bool,
+    pub scoop_width: f64,
+    /// How far a finger scoop goes past the item, on both sides.
+    pub scoop_past: f64,
+    /// Space to leave between items that are placed automatically.
+    pub gap: f64,
+}
+
+impl Default for NewItems {
+    fn default() -> Self {
+        Self {
+            depth: 10.0,
+            finger_scoop: true,
+            scoop_width: FINGER_SCOOP_WIDTH,
+            scoop_past: FINGER_SCOOP_WIDTH / 2.0,
+            gap: 3.0,
+        }
+    }
+}
+
+impl NewItems {
+    fn scoop(&self, item: &Item) -> FingerScoop {
+        item.scoop_across(self.scoop_width, self.scoop_past)
+    }
+}
 
 type Photo = Result<Option<Loaded>, String>;
 
@@ -32,12 +60,13 @@ pub struct ShadowForm {
     /// What the plan shows, which is slow to work out for every frame.
     planned: Vec<Planned>,
     selected: Option<usize>,
-    clearance: f64,
+    pub clearance: f64,
+    pub new_items: NewItems,
     dragging: Option<Drag>,
     /// Set while the file dialog is open or a photo is being read.
     loading: Option<Receiver<Photo>>,
     import: Option<PhotoImport>,
-    photo_settings: PhotoSettings,
+    pub photo_settings: PhotoSettings,
     error: Option<String>,
 }
 
@@ -74,6 +103,7 @@ impl Default for ShadowForm {
             planned: Vec::new(),
             selected: None,
             clearance: 0.5,
+            new_items: NewItems::default(),
             dragging: None,
             loading: None,
             import: None,
@@ -99,6 +129,14 @@ impl ShadowForm {
         }
     }
 
+    /// Changes the choices for the photo that is open, and for the next one.
+    pub fn use_photo_settings(&mut self, settings: PhotoSettings) {
+        self.photo_settings = settings;
+        if let Some(import) = &mut self.import {
+            import.settings = settings;
+        }
+    }
+
     /// Whether there are items in the box, and no photo is being checked.
     pub fn items_are_placed(&self) -> bool {
         !self.items.is_empty() && self.import.is_none()
@@ -121,7 +159,7 @@ impl ShadowForm {
             {
                 self.start_loading(ui.ctx().clone());
             }
-            millimetres_box(ui, "Clearance", &mut self.clearance, 0.0..=MAX_CLEARANCE)
+            millimetres_box(ui, "Clearance", &mut self.clearance, CLEARANCES)
                 .on_hover_text("Space round every item");
             if self.import.is_some() || (self.items.is_empty() && self.deleted.is_empty()) {
                 return;
@@ -156,6 +194,7 @@ impl ShadowForm {
             }
             return;
         };
+        let new_items = self.new_items;
         let item = &mut self.items[selected];
         let (mut duplicate, mut delete) = (false, false);
         section(ui, "Selected item", |ui| {
@@ -186,7 +225,7 @@ impl ShadowForm {
                 "Space for fingers on both sides of the item. Drag it in the plan to move it.",
             );
             if has_scoop != item.finger_scoop.is_some() {
-                item.finger_scoop = has_scoop.then(|| item.scoop_across());
+                item.finger_scoop = has_scoop.then(|| new_items.scoop(item));
             }
             let limits = scoop_limits(item);
             if let Some(scoop) = &mut item.finger_scoop {
@@ -262,8 +301,11 @@ impl ShadowForm {
         let Some(import) = &mut self.import else {
             return false;
         };
+        let last = import.settings;
         let choice = import.show(ui);
-        self.photo_settings = import.settings;
+        if import.settings != last {
+            self.photo_settings = import.settings;
+        }
         if let Some(choice) = choice {
             self.import = None;
             if let Choice::Add(shapes) = choice {
@@ -282,7 +324,7 @@ impl ShadowForm {
                 scale: 1.0,
                 position: [0.0; 2],
                 turn: 0.0,
-                depth: 10.0,
+                depth: self.new_items.depth,
                 finger_scoop: None,
             };
             while !self.place(&mut item, *units, lip) {
@@ -302,7 +344,8 @@ impl ShadowForm {
         }
     }
 
-    /// Looks for a free place, either way round, with a finger scoop across the item. Returns false if there is none.
+    /// Looks for a free place, either way round, with any finger scoop across the item.
+    /// Returns false if there is none.
     fn place(&self, item: &mut Item, units: BinUnits, lip: bool) -> bool {
         let options = self.options(units, lip, None);
         let [low, high] = bounds(&options.space());
@@ -311,10 +354,14 @@ impl ShadowForm {
             .iter()
             .map(|item| bounds(&item.pocket(self.clearance).concat()))
             .collect();
+        let NewItems {
+            finger_scoop, gap, ..
+        } = self.new_items;
+        let new_scoop = |item: &Item| finger_scoop.then(|| self.new_items.scoop(item));
         for turn in [0.0, 90.0] {
             item.turn = turn;
             item.position = [0.0; 2];
-            item.finger_scoop = Some(item.scoop_across());
+            item.finger_scoop = new_scoop(item);
             let [min, max] = bounds(&item.pocket(self.clearance).concat());
             // From the back left, moving right and then to the front.
             let steps = |space: f64| {
@@ -330,8 +377,8 @@ impl ShadowForm {
                     let position = [low[0] - min[0] + right, high[1] - max[1] - down];
                     let is_free = taken.iter().all(|[taken_min, taken_max]| {
                         (0..2).any(|i| {
-                            position[i] + min[i] >= taken_max[i] + GAP
-                                || position[i] + max[i] + GAP <= taken_min[i]
+                            position[i] + min[i] >= taken_max[i] + gap
+                                || position[i] + max[i] + gap <= taken_min[i]
                         })
                     });
                     item.position = position;
@@ -343,7 +390,7 @@ impl ShadowForm {
         }
         item.turn = 0.0;
         item.position = [0.0; 2];
-        item.finger_scoop = Some(item.scoop_across());
+        item.finger_scoop = new_scoop(item);
         false
     }
 
@@ -811,6 +858,10 @@ fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
 impl ShadowForm {
     pub fn open_for_test(&mut self, loaded: Loaded) {
         self.open(loaded);
+    }
+
+    pub fn import_settings_for_test(&self) -> Option<PhotoSettings> {
+        self.import.as_ref().map(|import| import.settings)
     }
 
     pub fn fail_for_test(&mut self, message: &str) {
