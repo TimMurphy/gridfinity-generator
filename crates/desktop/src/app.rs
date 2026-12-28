@@ -16,6 +16,10 @@ use crate::preview::Preview;
 use crate::save::{Format, save_part};
 use crate::shadow::ShadowForm;
 use crate::slicer;
+use crate::theme;
+use crate::widgets::{
+    choices, colour_button, field, is_sidebar, main_button, section, sidebar, switch,
+};
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
 /// each way. The library has no upper limit.
@@ -25,12 +29,24 @@ pub const MAX_UNITS: BinUnits = BinUnits {
     height: (1000.0 / UNIT_HEIGHT) as u32,
 };
 
+/// The smallest window, inside its margins, that has the controls in a sidebar.
+const SIDEBAR_FROM: egui::Vec2 = egui::vec2(900.0, 640.0);
+/// The smallest window. A shadow box has the most controls, and still has space for
+/// its plan and preview in this.
+pub const SMALLEST_WINDOW: egui::Vec2 = egui::vec2(480.0, 508.0);
+const SIDEBAR_WIDTH: f32 = 400.0;
+/// Height of the buttons at the bottom of the sidebar.
+const BUTTONS_HEIGHT: f32 = 66.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Bin,
     ShadowBox,
     Baseplate,
 }
+
+/// The name of a size, its value and what it can be.
+type Size<'a> = (&'static str, &'a mut u32, RangeInclusive<u32>);
 
 /// What to tell the user after saving or sending a part, or `None` if they
 /// cancelled.
@@ -103,90 +119,185 @@ impl App {
         // Whatever the part, as saving has to wait for the file dialog.
         self.shadow.check_loading();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.kind, Kind::Bin, "Hollow bin");
-            ui.radio_value(&mut self.kind, Kind::ShadowBox, "Shadow box")
-                .on_hover_text("A solid bin with pockets in the shape of your items");
-            ui.radio_value(&mut self.kind, Kind::Baseplate, "Baseplate");
-            colour_button(ui, "Colour", &mut self.colours.body);
-        });
-        ui.add_space(8.0);
+        let space = ui.available_rect_before_wrap();
+        // A sidebar has to have space for every control, as it does not scroll.
+        if space.width() < SIDEBAR_FROM.x || space.height() < SIDEBAR_FROM.y {
+            self.show_controls(ui);
+            let part = self.part();
+            ui.label(format!("Size: {}", size_text(&part)));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                self.save_buttons(ui);
+                self.send_button(ui, egui::Vec2::ZERO);
+                self.reset_button(ui);
+            });
+            self.show_messages(ui, &part);
+            ui.add_space(8.0);
+            self.show_part(ui, &part);
+            return;
+        }
 
-        let (min, max) = (BinUnits::MIN, MAX_UNITS);
-        ui.horizontal_wrapped(|ui| {
-            let units = &mut self.units;
-            units_box(ui, "Length", &mut units.length, min.length..=max.length);
-            ui.label("×");
-            units_box(ui, "Width", &mut units.width, min.width..=max.width);
-            if self.kind != Kind::Baseplate {
-                ui.label("×");
-                units_box(ui, "Height", &mut units.height, min.height..=max.height);
-            }
-            ui.label("units");
+        let (side, main) = space.split_left_right_at_x(space.left() + SIDEBAR_WIDTH);
+        let (controls, buttons) = side.split_top_bottom_at_y(side.bottom() - BUTTONS_HEIGHT);
+        sidebar(ui, controls, |ui| self.show_controls(ui));
+        sidebar(ui, buttons, |ui| {
+            let full = egui::vec2(ui.available_width(), 32.0);
+            ui.vertical_centered(|ui| self.send_button(ui, full));
+            ui.columns(Format::ALL.len(), |columns| {
+                for (ui, format) in columns.iter_mut().zip(Format::ALL) {
+                    let width = ui.available_width();
+                    let size = egui::vec2(width, 28.0);
+                    ui.vertical_centered(|ui| self.save_button(ui, format, size));
+                }
+            });
         });
-        ui.horizontal_wrapped(|ui| {
-            if self.kind == Kind::ShadowBox {
-                ui.checkbox(&mut self.shadow_lip, "Stacking lip");
-            }
-            if self.kind == Kind::Bin {
-                ui.checkbox(&mut self.stacking_lip, "Stacking lip");
-                ui.checkbox(&mut self.label.tab, "Label tab");
-                ui.checkbox(&mut self.scoop, "Scoop")
-                    .on_hover_text("A curve opposite the label tab, for sliding small parts out");
-                if self.scoop {
-                    self.scoop_box(ui);
+        let main = main.with_min_x(main.left() + 12.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+            theme::make_roomy(ui);
+            let part = self.part();
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(size_text(&part)).size(18.0))
+                    .on_hover_text("Outside length, width and height");
+                let end = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(end, |ui| self.reset_button(ui));
+            });
+            self.show_messages(ui, &part);
+            self.show_part(ui, &part);
+        });
+    }
+
+    fn show_controls(&mut self, ui: &mut egui::Ui) {
+        let is_sidebar = is_sidebar(ui);
+        let kinds = [
+            (Kind::Bin, "Hollow bin", ""),
+            (
+                Kind::ShadowBox,
+                "Shadow box",
+                "A solid bin with pockets in the shape of your items",
+            ),
+            (Kind::Baseplate, "Baseplate", ""),
+        ];
+        if is_sidebar {
+            choices(ui, &mut self.kind, &kinds);
+            size_card(ui, self.sizes());
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                choices(ui, &mut self.kind, &kinds);
+                colour_button(ui, "Colour", &mut self.colours.body);
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                for (i, (name, value, range)) in self.sizes().into_iter().enumerate() {
+                    if i > 0 {
+                        ui.label("×");
+                    }
+                    field(ui, name, |ui| {
+                        ui.add(egui::DragValue::new(value).range(range))
+                    });
                 }
+                ui.label("units");
+            });
+        }
+        section(ui, "Details", |ui| {
+            if is_sidebar {
+                colour_button(ui, "Colour", &mut self.colours.body);
             }
-            ui.checkbox(&mut self.magnet_holes, "Magnet holes")
-                .on_hover_text(
-                    "Four in each grid square, in the bottom of a bin or the sockets of a baseplate",
-                );
-            if self.magnet_holes {
-                self.magnet_boxes(ui);
-            }
-            if self.kind == Kind::Baseplate {
-                ui.checkbox(&mut self.screw_holes, "Screw holes")
-                    .on_hover_text("One in the middle of each grid square, to screw the baseplate down");
-                if self.screw_holes {
-                    self.screw_boxes(ui);
-                }
-            }
+            self.show_details(ui);
         });
         if self.kind == Kind::Bin && self.label.tab {
-            self.label
-                .show(ui, &mut self.colours.text, self.stacking_lip);
+            section(ui, "Label", |ui| {
+                self.label
+                    .show(ui, &mut self.colours.text, self.stacking_lip);
+            });
         }
-        // Only one file dialog can be open at a time.
-        let is_free = self.busy.is_none() && !self.shadow.is_loading();
         if self.kind == Kind::ShadowBox {
-            self.shadow.show(ui, self.units, self.busy.is_none());
+            let can_open = self.busy.is_none();
+            self.shadow.show(ui, self.units, can_open);
         }
-        let part = self.part();
-        if let Part::Bin(options) = &part {
-            self.label.show_fit(ui, options);
+    }
+
+    /// The sizes that this kind of part has.
+    fn sizes(&mut self) -> Vec<Size<'_>> {
+        let (min, max) = (BinUnits::MIN, MAX_UNITS);
+        let units = &mut self.units;
+        let mut sizes = vec![
+            ("Length", &mut units.length, min.length..=max.length),
+            ("Width", &mut units.width, min.width..=max.width),
+        ];
+        if self.kind != Kind::Baseplate {
+            sizes.push(("Height", &mut units.height, min.height..=max.height));
         }
-        // To the nearest hundredth, without zeros on the end.
-        let size = part.outside_size();
-        let [length, width, height] = size.map(|x| (x * 100.0).round() / 100.0);
-        ui.label(format!("Size: {length} × {width} × {height} mm"));
-        ui.add_space(8.0);
+        sizes
+    }
 
-        ui.horizontal_wrapped(|ui| {
-            for format in Format::ALL {
-                let button = egui::Button::new(format!("Save {}…", format.name()));
-                if ui.add_enabled(is_free, button).clicked() {
-                    self.start_save(ui.ctx().clone(), format);
-                }
+    fn show_details(&mut self, ui: &mut egui::Ui) {
+        if self.kind == Kind::ShadowBox {
+            switch(ui, &mut self.shadow_lip, "Stacking lip");
+        }
+        if self.kind == Kind::Bin {
+            switch(ui, &mut self.stacking_lip, "Stacking lip");
+            switch(ui, &mut self.label.tab, "Label tab");
+            switch(ui, &mut self.scoop, "Scoop")
+                .on_hover_text("A curve opposite the label tab, for sliding small parts out");
+            if self.scoop {
+                self.scoop_box(ui);
             }
-            let button = egui::Button::new("Send to slicer");
-            if ui.add_enabled(is_free, button).clicked() {
-                self.start_send(ui.ctx().clone());
+        }
+        switch(ui, &mut self.magnet_holes, "Magnet holes").on_hover_text(
+            "Four in each grid square, in the bottom of a bin or the sockets of a baseplate",
+        );
+        if self.magnet_holes {
+            self.magnet_boxes(ui);
+        }
+        if self.kind == Kind::Baseplate {
+            switch(ui, &mut self.screw_holes, "Screw holes").on_hover_text(
+                "One in the middle of each grid square, to screw the baseplate down",
+            );
+            if self.screw_holes {
+                self.screw_boxes(ui);
             }
-            if ui.button("Reset view").clicked() {
-                self.preview.reset_view();
-            }
-        });
+        }
+    }
 
+    /// Whether a file dialog can be opened, as only one can be at a time.
+    fn is_free(&self) -> bool {
+        self.busy.is_none() && !self.shadow.is_loading()
+    }
+
+    fn save_buttons(&mut self, ui: &mut egui::Ui) {
+        for format in Format::ALL {
+            self.save_button(ui, format, egui::Vec2::ZERO);
+        }
+    }
+
+    fn save_button(&mut self, ui: &mut egui::Ui, format: Format, size: egui::Vec2) {
+        let button = egui::Button::new(format!("Save {}…", format.name())).min_size(size);
+        if ui.add_enabled(self.is_free(), button).clicked() {
+            self.start_save(ui.ctx().clone(), format);
+        }
+    }
+
+    fn send_button(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        if main_button(ui, self.is_free(), "Send to slicer", size).clicked() {
+            self.start_send(ui.ctx().clone());
+        }
+    }
+
+    fn reset_button(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Reset view").clicked() {
+            self.preview.reset_view();
+        }
+    }
+
+    /// Everything there is to say, which can take up several lines.
+    fn show_messages(&mut self, ui: &mut egui::Ui, part: &Part) {
+        match part {
+            Part::Bin(options) if options.label_tab.is_some() => {
+                self.label.show_notes(ui, options);
+            }
+            Part::ShadowBox(_) => self.shadow.show_error(ui),
+            _ => {}
+        }
         match &self.outcome {
             Some(Ok(message)) => {
                 ui.label(message);
@@ -196,29 +307,35 @@ impl App {
             }
             None => {}
         }
-        ui.add_space(8.0);
+    }
 
-        if self.kind != Kind::ShadowBox {
-            self.preview.show(ui, &part, self.colours);
+    /// Fills the rest of `ui` with the part, and any plan or photo.
+    fn show_part(&mut self, ui: &mut egui::Ui, part: &Part) {
+        if self.kind == Kind::ShadowBox
+            && self.shadow.show_photo(ui, &mut self.units, self.shadow_lip)
+        {
             return;
         }
-        if self.shadow.show_photo(ui, &mut self.units, self.shadow_lip) {
-            return;
-        }
-        // The plan and the preview share the space, along its longer side.
-        let space = ui.available_rect_before_wrap();
-        let (plan, view) = if space.width() > space.height() {
-            space.split_left_right_at_fraction(0.5)
-        } else {
-            space.split_top_bottom_at_fraction(0.5)
-        };
+        let mut space = ui.available_rect_before_wrap();
         let within = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
-        ui.scope_builder(within(view), |ui| {
-            self.preview.show(ui, &part, self.colours);
-        });
-        if let Part::ShadowBox(options) = &part {
-            ui.scope_builder(within(plan), |ui| self.shadow.show_plan(ui, options));
+        if let Part::ShadowBox(options) = part {
+            // The plan and the preview share the space, along its longer side.
+            let plan;
+            let gap = 4.0;
+            if space.width() > space.height() {
+                (plan, space) = space.split_left_right_at_fraction(0.5);
+                space.min.x += gap;
+            } else {
+                (plan, space) = space.split_top_bottom_at_fraction(0.5);
+                space.min.y += gap;
+            }
+            ui.scope_builder(within(plan), |ui| {
+                theme::picture_frame().show(ui, |ui| self.shadow.show_plan(ui, options));
+            });
         }
+        ui.scope_builder(within(space), |ui| {
+            theme::picture_frame().show(ui, |ui| self.preview.show(ui, part, self.colours));
+        });
     }
 
     /// The chosen radius, or the most that fits in this bin.
@@ -227,7 +344,6 @@ impl App {
     }
 
     fn scoop_box(&mut self, ui: &mut egui::Ui) {
-        let label = ui.label("Scoop radius");
         let largest = largest_scoop(self.units);
         let mut radius = self.scoop_radius();
         let number = egui::DragValue::new(&mut radius)
@@ -235,7 +351,7 @@ impl App {
             .speed(0.05)
             .max_decimals(1)
             .suffix(" mm");
-        let response = ui.add(number).labelled_by(label.id);
+        let response = field(ui, "Scoop radius", |ui| ui.add(number));
         // Typing a height can pass through lower ones, which must not lose the
         // choice.
         if response.changed() {
@@ -353,11 +469,26 @@ impl App {
     }
 }
 
-/// A labelled box for typing a whole number of units.
-fn units_box(ui: &mut egui::Ui, name: &str, value: &mut u32, range: RangeInclusive<u32>) {
-    let label = ui.label(name);
-    ui.add(egui::DragValue::new(value).range(range))
-        .labelled_by(label.id);
+/// The sizes side by side in a card, each with its name above.
+fn size_card(ui: &mut egui::Ui, sizes: Vec<Size<'_>>) {
+    theme::card().show(ui, |ui| {
+        ui.columns(sizes.len(), |columns| {
+            for (ui, (name, value, range)) in columns.iter_mut().zip(sizes) {
+                let label = ui.label(format!("{name} in units"));
+                let size = [ui.available_width(), 30.0];
+                ui.style_mut().drag_value_text_style = egui::TextStyle::Heading;
+                let number = ui.add_sized(size, egui::DragValue::new(value).range(range));
+                number.labelled_by(label.id);
+            }
+        });
+    });
+}
+
+/// The outside size to the nearest hundredth, without zeros on the end.
+fn size_text(part: &Part) -> String {
+    let size = part.outside_size();
+    let [length, width, height] = size.map(|x| (x * 100.0).round() / 100.0);
+    format!("{length} × {width} × {height} mm")
 }
 
 /// A labelled box for typing a size to the nearest hundredth.
@@ -367,8 +498,7 @@ pub fn millimetres_box(
     value: &mut f64,
     range: RangeInclusive<f64>,
 ) -> egui::Response {
-    let label = ui.label(name);
-    ui.add(millimetres(value, range)).labelled_by(label.id)
+    field(ui, name, |ui| ui.add(millimetres(value, range)))
 }
 
 pub fn millimetres(value: &mut f64, range: RangeInclusive<f64>) -> egui::DragValue<'_> {
@@ -377,20 +507,6 @@ pub fn millimetres(value: &mut f64, range: RangeInclusive<f64>) -> egui::DragVal
         .speed(0.05)
         .max_decimals(2)
         .suffix(" mm")
-}
-
-/// A labelled box that opens a colour picker.
-pub fn colour_button(ui: &mut egui::Ui, name: &str, colour: &mut [u8; 3]) {
-    let label = ui.label(name);
-    let button = ui.color_edit_button_srgb(colour).labelled_by(label.id);
-    // egui's own outline would not show against the background.
-    let visuals = ui.style().interact(&button);
-    ui.painter().rect_stroke(
-        button.rect.expand(visuals.expansion),
-        visuals.corner_radius,
-        visuals.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
 }
 
 impl eframe::App for App {
@@ -424,6 +540,9 @@ mod tests {
 
     use super::*;
     use crate::fonts::{FontList, Fonts};
+
+    /// The smallest window without its margins.
+    const SMALLEST: egui::Vec2 = egui::vec2(SMALLEST_WINDOW.x - 16.0, SMALLEST_WINDOW.y - 16.0);
 
     fn harness(app: App) -> Harness<'static, App> {
         // The preview repaints until its model is built, however long that takes.
@@ -583,12 +702,12 @@ mod tests {
             ..App::default()
         };
         let harness = Harness::builder()
-            .with_size([304.0, 492.0])
+            .with_size(SMALLEST)
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in ["Screw holes", "Send to slicer", "Reset view"] {
             let rect = harness.get_by_label(name).rect();
             assert!(
-                rect.right() <= 304.0 && rect.bottom() <= 300.0,
+                rect.right() <= SMALLEST.x && rect.bottom() <= 300.0,
                 "{name} {rect:?}"
             );
         }
@@ -732,11 +851,57 @@ mod tests {
         harness.run();
         assert_eq!(items(&harness).len(), 3);
         assert_eq!(items(&harness)[2].depth, item.depth);
-        harness.get_by_label("Remove").click();
+        harness.get_by_label("Delete").click();
         harness.run();
         assert_eq!(items(&harness).len(), 2);
-        assert!(harness.query_by_label("Remove").is_none());
+        assert!(harness.query_by_label("Delete").is_none());
         harness.get_by_label("Click an item to change it.");
+    }
+
+    #[test]
+    fn deleted_items_can_be_put_back() {
+        let mut harness = shadow_box();
+        assert!(harness.query_by_label("Delete all items").is_none());
+        harness.get_by_label("Add items").click();
+        harness.run();
+        let before = items(&harness);
+
+        // Deleting text in a box leaves the item alone.
+        let role = egui::accesskit::Role::SpinButton;
+        harness.get_by_role_and_label(role, "Item length").click();
+        harness.run();
+        harness.key_press(egui::Key::Backspace);
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(items(&harness).len(), 2);
+
+        // The square was added last, so it is selected.
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness), before[..1]);
+        // Nothing is selected now.
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness), before[..1]);
+        harness.get_by_label("Undo delete").click();
+        harness.run();
+        // A button that has the focus does not use the key.
+        harness.get_by_label("Duplicate").focus();
+        harness.run();
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(items(&harness), before[..1]);
+        harness.get_by_label("Undo delete").click();
+        harness.run();
+        assert_eq!(items(&harness), before);
+
+        harness.get_by_label("Delete all items").click();
+        harness.run();
+        assert!(items(&harness).is_empty());
+        harness.get_by_label("Undo delete").click();
+        harness.run();
+        assert_eq!(items(&harness), before);
     }
 
     #[test]
@@ -931,7 +1096,7 @@ mod tests {
         let mut app = app_with_font();
         app.label.tab = true;
         let harness = Harness::builder()
-            .with_size([304.0, 492.0])
+            .with_size(SMALLEST)
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in [
             "Underline",
@@ -942,7 +1107,7 @@ mod tests {
         ] {
             let rect = harness.get_by_label(name).rect();
             assert!(
-                rect.right() <= 304.0 && rect.bottom() <= 378.0,
+                rect.right() <= SMALLEST.x && rect.bottom() <= 378.0,
                 "{name} {rect:?}"
             );
         }
@@ -962,9 +1127,106 @@ mod tests {
     }
 
     #[test]
+    fn every_control_fits_in_the_smallest_sidebar() {
+        let mut bin = App {
+            scoop: true,
+            magnet_holes: true,
+            ..app_with_font()
+        };
+        bin.label.show_all_for_test();
+        let baseplate = App {
+            kind: Kind::Baseplate,
+            magnet_holes: true,
+            screw_holes: true,
+            ..App::default()
+        };
+        let mut shadow_box = shadow_box();
+        shadow_box.get_by_label("Add items").click();
+        shadow_box.run();
+        shadow_box.get_by_label("Magnet holes").click();
+        for (mut harness, last) in [
+            (harness(bin), "Text colour"),
+            (harness(baseplate), "Head diameter"),
+            (shadow_box, "Delete"),
+        ] {
+            // With a margin all round.
+            const MARGIN: f32 = 8.0;
+            harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(2.0 * MARGIN));
+            harness.run();
+            // The names of the sizes are only this long in a sidebar.
+            harness.get_by_label("Length in units");
+            let lowest = harness.query_all_by_label(last).map(|node| node.rect());
+            let lowest = lowest.reduce(|a, b| a.union(b)).unwrap();
+            let bottom = MARGIN + SIDEBAR_FROM.y;
+            let end = bottom - BUTTONS_HEIGHT;
+            assert!(lowest.bottom() <= end - 4.0, "{last} {lowest:?}");
+            let role = egui::accesskit::Role::SpinButton;
+            for node in harness.query_all_by_role(role) {
+                let rect = node.rect();
+                assert!(rect.right() <= MARGIN + SIDEBAR_WIDTH, "{rect:?}");
+                assert!(rect.bottom() <= end, "{rect:?}");
+            }
+            for name in ["Send to slicer", "Save STL…", "Save 3MF…"] {
+                let rect = harness.get_by_label(name).rect();
+                assert!(rect.top() >= end && rect.bottom() <= bottom, "{rect:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shadow_box_has_space_for_its_plan_in_the_smallest_window() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        harness.get_by_label("Magnet holes").click();
+        // The harness has a margin as well.
+        harness.set_size(SMALLEST_WINDOW);
+        harness.run();
+        harness.get_by_label("Scoop turn");
+        for name in ["Plan of the items", "3D preview"] {
+            let rect = harness.get_by_label(name).rect();
+            assert!(
+                rect.height() >= 130.0 && rect.width() >= 200.0,
+                "{name} {rect:?}"
+            );
+            assert!(rect.bottom() <= SMALLEST_WINDOW.y, "{name} {rect:?}");
+        }
+    }
+
+    #[test]
+    fn long_messages_stay_beside_the_sidebar() {
+        let message = format!("Could not save /{}bin.stl", "long folder name/".repeat(12));
+        let mut harness = harness(App {
+            outcome: Some(Err(message.clone())),
+            ..App::default()
+        });
+        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.run();
+        let rect = harness.get_by_label(&message).rect();
+        assert!(
+            rect.left() >= SIDEBAR_WIDTH && rect.right() <= 908.0,
+            "{rect:?}"
+        );
+        let preview = harness.get_by_label("3D preview").rect();
+        // Messages about photos go there too.
+        let mut app = App {
+            kind: Kind::ShadowBox,
+            ..App::default()
+        };
+        app.shadow.fail_for_test(&message);
+        let mut harness = self::harness(app);
+        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.run();
+        let photo = harness.get_by_label(&message).rect();
+        assert!(photo.left() >= SIDEBAR_WIDTH, "{photo:?}");
+        assert!(preview.left() >= SIDEBAR_WIDTH, "{preview:?}");
+        assert!(preview.top() >= rect.bottom(), "{preview:?}");
+    }
+
+    #[test]
     fn every_control_fits_in_the_smallest_window() {
         let harness = Harness::builder()
-            .with_size([304.0, 492.0])
+            .with_size(SMALLEST)
             .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
         let role = egui::accesskit::Role::SpinButton;
         for node in [
@@ -985,7 +1247,10 @@ mod tests {
         ] {
             let rect = node.rect();
             // The rest of the height is for the preview.
-            assert!(rect.right() <= 304.0 && rect.bottom() <= 252.0, "{rect:?}");
+            assert!(
+                rect.right() <= SMALLEST.x && rect.bottom() <= 252.0,
+                "{rect:?}"
+            );
         }
     }
 

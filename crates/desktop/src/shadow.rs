@@ -13,6 +13,7 @@ use crate::app::{MAX_UNITS, millimetres, millimetres_box};
 use crate::dialog;
 use crate::photo_import::{Choice, Loaded, PhotoImport, PhotoSettings, is_inside, load};
 use crate::preview::RepaintOnDrop;
+use crate::widgets::{field, half_row, section, switch};
 
 /// Space to leave between items that are placed automatically.
 const GAP: f64 = 3.0;
@@ -26,6 +27,8 @@ type Photo = Result<Option<Loaded>, String>;
 
 pub struct ShadowForm {
     items: Vec<Item>,
+    /// The items that were deleted last, and their places in the list.
+    deleted: Vec<(usize, Item)>,
     selected: Option<usize>,
     clearance: f64,
     dragging: Option<Drag>,
@@ -54,6 +57,7 @@ impl Default for ShadowForm {
     fn default() -> Self {
         Self {
             items: Vec::new(),
+            deleted: Vec::new(),
             selected: None,
             clearance: 0.5,
             dragging: None,
@@ -88,9 +92,9 @@ impl ShadowForm {
 
     /// Shows the controls. `can_open` is false while another file dialog is open.
     pub fn show(&mut self, ui: &mut egui::Ui, units: BinUnits, can_open: bool) {
-        ui.horizontal_wrapped(|ui| {
+        section(ui, "Items", |ui| {
             let can_open = can_open && self.loading.is_none() && self.import.is_none();
-            let button = egui::Button::new("Add items from photo…");
+            let button = egui::Button::new("Add items from photo…").min_size(half_row(ui));
             if ui
                 .add_enabled(can_open, button)
                 .on_hover_text("Put items on white A4 or Letter paper, and take a photo from straight above that shows all of the paper")
@@ -100,10 +104,26 @@ impl ShadowForm {
             }
             millimetres_box(ui, "Clearance", &mut self.clearance, 0.0..=MAX_CLEARANCE)
                 .on_hover_text("Space round every item");
+            if self.import.is_some() || (self.items.is_empty() && self.deleted.is_empty()) {
+                return;
+            }
+            let size = half_row(ui);
+            let button = egui::Button::new("Delete all items").min_size(size);
+            if ui.add_enabled(!self.items.is_empty(), button).clicked() {
+                self.delete(0..self.items.len());
+            }
+            let button = egui::Button::new("Undo delete").min_size(size);
+            if ui.add_enabled(!self.deleted.is_empty(), button).clicked() {
+                self.undo_delete();
+            }
         });
         if self.import.is_none() {
             self.show_item(ui, units);
         }
+    }
+
+    /// Says why the last photo could not be used.
+    pub fn show_error(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -118,8 +138,8 @@ impl ShadowForm {
             return;
         };
         let item = &mut self.items[selected];
-        let (mut duplicate, mut remove) = (false, false);
-        ui.horizontal_wrapped(|ui| {
+        let (mut duplicate, mut delete) = (false, false);
+        section(ui, "Selected item", |ui| {
             let traced = item.outline_length();
             let mut length = traced * item.scale;
             let response = millimetres_box(ui, "Item length", &mut length, 5.0..=1000.0);
@@ -143,7 +163,7 @@ impl ShadowForm {
             degrees_box(ui, "Turn", &mut item.turn);
 
             let mut has_scoop = item.finger_scoop.is_some();
-            ui.checkbox(&mut has_scoop, "Finger scoop").on_hover_text(
+            switch(ui, &mut has_scoop, "Finger scoop").on_hover_text(
                 "Space for fingers on both sides of the item. Drag it in the plan to move it.",
             );
             if has_scoop != item.finger_scoop.is_some() {
@@ -164,11 +184,10 @@ impl ShadowForm {
                 for (axis, (name, help)) in names.into_iter().enumerate() {
                     let mut position = scoop.position[axis] * item.scale;
                     let range = limits[0][axis] * item.scale..=limits[1][axis] * item.scale;
-                    let label = ui.label(name);
                     // The range depends on the width and the item's length, and
                     // typing those must not move the scoop.
                     let number = millimetres(&mut position, range).clamp_existing_to_range(false);
-                    let response = ui.add(number).labelled_by(label.id);
+                    let response = field(ui, name, |ui| ui.add(number));
                     if response.changed() {
                         scoop.position[axis] = position / item.scale;
                     }
@@ -182,7 +201,10 @@ impl ShadowForm {
                     .on_hover_text("Stays the same when the item is turned");
             }
             duplicate = ui.button("Duplicate").clicked();
-            remove = ui.button("Remove").clicked();
+            delete = ui
+                .button("Delete")
+                .on_hover_text("Or press the Delete key")
+                .clicked();
         });
         if duplicate {
             let mut copy = self.items[selected].clone();
@@ -190,9 +212,29 @@ impl ShadowForm {
             self.items.push(copy);
             self.selected = Some(self.items.len() - 1);
         }
-        if remove {
-            self.items.remove(selected);
-            self.selected = None;
+        if delete {
+            self.delete(selected..selected + 1);
+        }
+    }
+
+    /// Takes items out of the box. Only the last ones can be put back.
+    fn delete(&mut self, places: std::ops::Range<usize>) {
+        let first = places.start;
+        let items = self.items.drain(places);
+        self.deleted = items
+            .enumerate()
+            .map(|(i, item)| (first + i, item))
+            .collect();
+        self.selected = None;
+        self.dragging = None;
+    }
+
+    fn undo_delete(&mut self) {
+        for (place, item) in std::mem::take(&mut self.deleted) {
+            // There may be fewer items than there were.
+            let place = place.min(self.items.len());
+            self.items.insert(place, item);
+            self.selected = Some(place);
         }
     }
 
@@ -313,6 +355,17 @@ impl ShadowForm {
             [f64::from(point.x), f64::from(-point.y)]
         };
         self.drag_items(ui, &response, to_screen, to_box);
+        // Not while typing in a box, where these keys delete text.
+        let is_typing = ui.ctx().text_edit_focused();
+        let is_pressed =
+            ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
+        if let Some(selected) = self.selected.filter(|&i| i < self.items.len())
+            && is_pressed
+            && !is_typing
+        {
+            self.delete(selected..selected + 1);
+            ui.ctx().request_repaint();
+        }
 
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
@@ -618,10 +671,9 @@ fn move_scoop(item: &mut Item, to: [f64; 2]) {
 
 /// A labelled box for an angle.
 fn degrees_box(ui: &mut egui::Ui, name: &str, turn: &mut f64) -> egui::Response {
-    let label = ui.label(name);
     let mut value = *turn;
     let number = egui::DragValue::new(&mut value).max_decimals(1).suffix("°");
-    let response = ui.add(number).labelled_by(label.id);
+    let response = field(ui, name, |ui| ui.add(number));
     if response.changed() {
         *turn = value.rem_euclid(360.0);
     }
@@ -639,6 +691,10 @@ fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
 impl ShadowForm {
     pub fn open_for_test(&mut self, loaded: Loaded) {
         self.open(loaded);
+    }
+
+    pub fn fail_for_test(&mut self, message: &str) {
+        self.error = Some(message.to_owned());
     }
 
     pub fn cancel_loading_for_test(&mut self) {

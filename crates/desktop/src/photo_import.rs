@@ -10,6 +10,7 @@ use gridfinity::{Corners, Paper, Photo, Shape};
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use crate::preview::RepaintOnDrop;
+use crate::widgets::{choices, main_button};
 
 /// Photos are made smaller than this on their longer side. That still gives
 /// several pixels for each millimetre of paper, and fits any graphics driver.
@@ -135,8 +136,8 @@ impl PhotoImport {
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             ui.label("Paper");
-            ui.radio_value(&mut self.settings.paper, Paper::A4, "A4");
-            ui.radio_value(&mut self.settings.paper, Paper::Letter, "Letter");
+            let papers = [(Paper::A4, "A4", ""), (Paper::Letter, "Letter", "")];
+            choices(ui, &mut self.settings.paper, &papers);
             let label = ui.label("Sensitivity");
             let number = egui::DragValue::new(&mut self.settings.sensitivity)
                 .range(0.0..=100.0)
@@ -178,10 +179,7 @@ impl PhotoImport {
         };
         let can_add = is_placed && current.is_some() && count > 0;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(can_add, egui::Button::new("Add items"))
-                .clicked()
-            {
+            if main_button(ui, can_add, "Add items", egui::Vec2::ZERO).clicked() {
                 choice = Some(Choice::Add(chosen.into_iter().cloned().collect()));
             }
             if ui.button("Cancel photo").clicked() {
