@@ -11,8 +11,8 @@ What Gridfinity Generator does, and the decisions behind it. See the [README](RE
 
 | Platform              | Plan                      |
 | --------------------- | ------------------------- |
-| Linux                 | Released and tested       |
-| Windows and macOS     | Released but not tested   |
+| Linux and Windows     | Released and tested       |
+| macOS                 | Released but not tested   |
 | WebAssembly (browser) | Possible, but less likely |
 
 There will not be a command-line version.
@@ -347,7 +347,7 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 
 - The Linux version is built on Ubuntu 22.04, so it needs glibc 2.35 or later. The macOS version is for macOS 11 or later. The Windows version does not need the Visual C++ runtime to be installed.
 - Each file has a `licences` folder with the licences of the app, of every library in it and of Rust's own library. The list is made for each release, and a library with a licence that is not in [about.toml](.github/licences/about.toml) stops it.
-- The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
+- The release notes start by saying that the macOS version has not been tested. This stays until someone has used it. The Linux and Windows versions work.
 - The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
 - Before a release, all tests also run on Windows and macOS. There, a stand-in for a slicer is registered for 3MF files, to check that **Send to slicer** opens it with the file. The finished app is also started on both, on Windows without a graphics card, and must show its window.
 - Pull requests that change the release or the libraries build the files as well, but do not publish them.

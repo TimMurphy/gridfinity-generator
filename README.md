@@ -1,6 +1,6 @@
 # Gridfinity Generator
 
-A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It runs on Linux and saves STL and 3MF files ready for 3D printing, or sends them straight to your slicer.
+A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It runs on Linux and Windows, with an untested version for macOS, and saves STL and 3MF files ready for 3D printing, or sends them straight to your slicer.
 
 It makes three kinds of part, at a size you choose and with a 3D preview:
 
@@ -10,13 +10,13 @@ It makes three kinds of part, at a size you choose and with a 3D preview:
 
 Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 
-**Status:** all of the above works. Only the Linux version has been tested. Shadow boxes have not been tested much with real photos, so print a small one first.
+**Status:** all of the above works. The Linux and Windows versions have been tested, but not the macOS one. Shadow boxes have not been tested much with real photos, so print a small one first.
 
 See [SPECS.md](SPECS.md) for the design, dimensions and supported platforms.
 
 ## Download
 
-Get the file for your system from the [latest release](https://github.com/TimMurphy/gridfinity-generator/releases/latest), unpack it and run the program in it. The Windows and macOS versions are built automatically, and nobody has run them yet.
+Get the file for your system from the [latest release](https://github.com/TimMurphy/gridfinity-generator/releases/latest), unpack it and run the program in it. The macOS version is built automatically, and nobody has used it yet.
 
 ## Development
 
