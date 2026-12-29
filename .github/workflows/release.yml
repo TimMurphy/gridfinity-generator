@@ -8,7 +8,7 @@ on:
       version:
         description: Version to release, the same as in Cargo.toml
         required: true
-        default: 0.0.1
+        default: 0.0.2
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -16,7 +16,9 @@ on:
       - .github/licences/**
       # Other libraries can have other licences, or fail to build somewhere.
       - Cargo.lock
-      # This has a version for each system.
+      # These depend on the system.
+      - crates/desktop/src/main.rs
+      - crates/desktop/src/renderer.rs
       - crates/desktop/src/slicer.rs
       - crates/desktop/src/slicer/**
 
@@ -154,8 +156,9 @@ jobs:
           codesign --force --sign - "$app"
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
           echo "TEST_SLICER_OUTPUT=$copy" >> "$GITHUB_ENV"
-      - name: Send to the registered app
-        run: cargo test --locked --package gridfinity-desktop -- --ignored --exact slicer::tests::sends_to_the_registered_app
+      # These need a graphics driver and the app from above.
+      - name: Test drawing and sending to the registered app
+        run: cargo test --locked --package gridfinity-desktop -- --ignored --nocapture
 
   build:
     name: Build for ${{ matrix.name }}
@@ -260,6 +263,43 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           ditto -c -k --keepParent "$app" "dist/gridfinity-generator-$VERSION-macos-universal.zip"
+
+      # GitHub's Windows computers have no graphics card, like many virtual machines.
+      - name: Start the app on Windows
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process "gridfinity-generator-$env:VERSION-windows-x86_64\gridfinity-generator.exe" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $picture.Save("$pwd\screen.png")
+          $app.Refresh()
+          if ($app.HasExited) { throw "The app stopped with code $($app.ExitCode)." }
+          if ($app.MainWindowTitle -ne "Gridfinity Generator") { throw "The app shows '$($app.MainWindowTitle)'." }
+          Stop-Process $app
+      - name: Start the app on macOS
+        if: matrix.name == 'macOS'
+        run: |
+          "./Gridfinity Generator.app/Contents/MacOS/gridfinity-generator" 2> app.log &
+          app=$!
+          sleep 15
+          cat app.log
+          # An error leaves the app running while it shows a message.
+          if ! kill -0 "$app" || grep -q "Gridfinity Generator stopped" app.log; then
+            echo "::error::The app did not start."
+            exit 1
+          fi
+          kill "$app"
+      - name: Keep a picture of the app on Windows
+        if: always() && matrix.name == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: screen
+          path: screen.png
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         with:

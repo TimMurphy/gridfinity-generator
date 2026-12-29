@@ -3,11 +3,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use eframe::egui_glow::CallbackFn;
-use eframe::{egui, glow};
+use eframe::egui;
+use eframe::egui::epaint::ViewportInPixels;
+use eframe::egui_wgpu::{self, wgpu};
 
 use crate::part::{Colours, Part};
-use crate::renderer::{Camera, Renderer, Target, Triangles};
+use crate::renderer::{Camera, Renderer, Scene, Triangles};
 
 /// An interactive 3D view of a part.
 #[derive(Default)]
@@ -24,6 +25,8 @@ pub struct Preview {
     /// A part that could not be built, so that it is not tried again.
     failed: Option<Part>,
     renderer: Arc<Mutex<Renderer>>,
+    /// The format of the window's pixels, once there is a window.
+    window: Option<wgpu::TextureFormat>,
     /// Size of the picture when last shown.
     size: egui::Vec2,
 }
@@ -76,27 +79,21 @@ impl Preview {
                 rect,
                 egui::Label::new(egui::RichText::new(message).color(colour)),
             );
-        } else if let Some(model) = &self.shown {
+        } else if let (Some(model), Some(window)) = (&self.shown, self.window) {
             let camera = self.view.camera(&model.part, rect.aspect_ratio());
-            let triangles = Arc::clone(&model.triangles);
-            let renderer = Arc::clone(&self.renderer);
-            let ctx = ui.ctx().clone();
-            let callback = CallbackFn::new(move |info, painter| {
-                let mut renderer = renderer.lock().unwrap();
-                let target = Target {
-                    framebuffer: painter.intermediate_fbo(),
-                    area: info.viewport_in_pixels(),
-                };
-                renderer.paint(painter.gl(), &target, &triangles, &camera, colours);
-                if renderer.error.is_some() {
-                    // The next frame shows the error instead.
-                    ctx.request_repaint();
-                }
-            });
-            ui.painter().add(egui::PaintCallback {
+            let picture = Picture {
                 rect,
-                callback: Arc::new(callback),
-            });
+                scene: Scene {
+                    triangles: Arc::clone(&model.triangles),
+                    camera,
+                    colours,
+                },
+                renderer: Arc::clone(&self.renderer),
+                window,
+                ctx: ui.ctx().clone(),
+            };
+            ui.painter()
+                .add(egui_wgpu::Callback::new_paint_callback(rect, picture));
         }
     }
 
@@ -114,8 +111,9 @@ impl Preview {
         };
     }
 
-    pub fn destroy(&mut self, gl: &glow::Context) {
-        self.renderer.lock().unwrap().destroy(gl);
+    /// Sets the format of the window's pixels.
+    pub fn set_window(&mut self, format: wgpu::TextureFormat) {
+        self.window = Some(format);
     }
 
     /// Builds the wanted part, one at a time. The last one stays on show until
@@ -163,6 +161,50 @@ impl Preview {
             // Sending only fails if the app has closed.
             let _ = sender.send(Model { part, triangles });
         });
+    }
+}
+
+/// Draws the part when egui draws the window.
+struct Picture {
+    rect: egui::Rect,
+    scene: Scene,
+    renderer: Arc<Mutex<Renderer>>,
+    window: wgpu::TextureFormat,
+    ctx: egui::Context,
+}
+
+impl egui_wgpu::CallbackTrait for Picture {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen: &egui_wgpu::ScreenDescriptor,
+        _encoder: &mut wgpu::CommandEncoder,
+        _resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        // The same rounding as egui does for the viewport.
+        let area = ViewportInPixels::from_points(
+            &self.rect,
+            screen.pixels_per_point,
+            screen.size_in_pixels,
+        );
+        let size = [area.width_px, area.height_px].map(|v| v.max(0) as u32);
+        let mut renderer = self.renderer.lock().unwrap();
+        renderer.draw(device, queue, self.window, size, &self.scene);
+        if renderer.error.is_some() {
+            // The next frame shows the error instead.
+            self.ctx.request_repaint();
+        }
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        pass: &mut wgpu::RenderPass<'static>,
+        _resources: &egui_wgpu::CallbackResources,
+    ) {
+        self.renderer.lock().unwrap().paint(pass);
     }
 }
 

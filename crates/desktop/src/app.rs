@@ -171,6 +171,11 @@ impl App {
         app
     }
 
+    /// Sets the format of the window's pixels, which the preview needs.
+    pub fn set_window(&mut self, format: eframe::egui_wgpu::wgpu::TextureFormat) {
+        self.preview.set_window(format);
+    }
+
     pub fn opens_maximised(&self) -> bool {
         self.settings.maximised
     }
@@ -739,10 +744,7 @@ impl eframe::App for App {
     }
 
     /// Waits for a file that is being written, as closing ends its thread.
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        if let Some(gl) = gl {
-            self.preview.destroy(gl);
-        }
+    fn on_exit(&mut self) {
         if self.settings_dialog.is_open {
             self.save_settings();
         }
@@ -1571,7 +1573,7 @@ mod tests {
             std::time::Instant::now()
         });
         wait_for_start.recv().unwrap();
-        eframe::App::on_exit(&mut app, None);
+        eframe::App::on_exit(&mut app);
         let closed = std::time::Instant::now();
         assert!(closed >= writer.join().unwrap());
     }
@@ -1746,7 +1748,7 @@ mod tests {
         let file = dir.0.join("settings.txt");
         std::fs::write(&file, "width = many").unwrap();
         // Not without a look at them, as this may be a slip in a text editor.
-        eframe::App::on_exit(&mut App::load(Some(file.clone())), None);
+        eframe::App::on_exit(&mut App::load(Some(file.clone())));
         let mut harness = harness(App::load(Some(file.clone())));
         harness.get_by_label_contains("could not be read");
         harness.get_by_label("Settings").click();

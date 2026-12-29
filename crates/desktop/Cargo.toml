@@ -11,8 +11,8 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "accesskit",
     "clipboard",
     "default_fonts",
-    "glow",
     "wayland",
+    "wgpu_no_default_features",
     "x11",
 ] }
 fontdb = "0.24.0"
@@ -23,9 +23,18 @@ image = { version = "0.25.10", default-features = false, features = [
     "webp",
 ] }
 log = "0.4"
+pollster = "1.0.3"
 rfd = "0.18.0"
 
+# How `eframe` draws on each system. Windows and macOS always have these.
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["gles", "vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["metal"] }
+
 [target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
