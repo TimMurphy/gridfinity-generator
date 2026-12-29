@@ -1,12 +1,12 @@
 > [!WARNING]
-> **Only the Linux version has been tested.** The Windows and macOS versions are built automatically, and nobody has run them yet. They may not work properly, or at all. If you try one, please [say how it went](https://github.com/TimMurphy/gridfinity-generator/issues).
+> **The macOS version has not been tested.** It is built automatically, and nobody has used it yet. It may not work properly, or at all. If you try it, please [say how it went](https://github.com/TimMurphy/gridfinity-generator/issues).
 
 ## Download
 
 | System                       | File                                               | Tested |
 | ---------------------------- | -------------------------------------------------- | ------ |
 | Linux, 64-bit Intel or AMD   | `gridfinity-generator-VERSION-linux-x86_64.tar.gz` | Yes    |
-| Windows, 64-bit Intel or AMD | `gridfinity-generator-VERSION-windows-x86_64.zip`  | **No** |
+| Windows, 64-bit Intel or AMD | `gridfinity-generator-VERSION-windows-x86_64.zip`  | Yes    |
 | macOS 11 or later, any Mac   | `gridfinity-generator-VERSION-macos-universal.zip` | **No** |
 
 There is no installer. Unpack the file and run the program in it.
