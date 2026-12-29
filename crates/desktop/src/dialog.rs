@@ -41,6 +41,17 @@ pub fn ask_for_photo() -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Tells the user why the app could not start or had to stop.
+pub fn show_failure(error: &str) {
+    eprintln!("Gridfinity Generator stopped: {error}");
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        // The release workflow tells this from the app's window by its title.
+        .set_title("Gridfinity Generator error")
+        .set_description(format!("Gridfinity Generator had to stop.\n\n{error}"))
+        .show();
+}
+
 /// Prints warnings and errors, and notices when a dialog fails. `rfd` returns
 /// the same value for that as for cancelling, so its log is the only clue. It
 /// logs nothing if the desktop accepts the request but then shows no dialog, so

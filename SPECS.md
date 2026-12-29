@@ -19,7 +19,9 @@ There will not be a command-line version.
 
 ## Desktop app
 
-- Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with OpenGL.
+- Built with [egui](https://github.com/emilk/egui), which is written in Rust and supports every platform above. It draws with [wgpu](https://wgpu.rs/), which uses DirectX 12 on Windows, Metal on macOS, and Vulkan or OpenGL on Linux.
+- Works without a graphics card, as in a virtual machine. Windows then draws with its own software for DirectX 12. OpenGL is not used there, because Windows only has version 1.1 of it without a graphics driver.
+- If the app cannot start, crashes or loses the graphics driver, it closes and a message says why. Windows has no terminal to show it in.
 - Opens maximised, keeping the title bar and close button, unless the settings say otherwise.
 - In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending at the bottom. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. Neither scrolls, and every control fits in both. The smallest window is 480 × 508 points. Messages are above the preview.
 - **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
@@ -124,9 +126,9 @@ There will not be a command-line version.
 - Changing the part or its size fits it in view and keeps the angle. Changing only the label or colours also keeps the zoom.
 - Follows the high contrast theme: a dark background, with each face shaded by its direction. In the colours the app starts with, every face of the part has a contrast of at least 3:1 with the background, and so does the text with the top of the tab. Other colours are up to the user.
 - Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000, and a baseplate with screw holes as well has about 840,000.
-- Edges are smoothed where the graphics driver supports it.
+- Edges are smoothed.
 - Zooming in works like a camera lens, so it never cuts the part open.
-- Drawn with OpenGL through egui, without adding a 3D engine. If it cannot be drawn, an error is shown in its place and saving still works.
+- Drawn with wgpu through egui, without adding a 3D engine. It is only drawn again when it changes, as that is slow without a graphics card. If it cannot be drawn, an error is shown in its place and saving still works.
 - Viewing only: it does not change the part or the saved file.
 
 ## Dimensions
@@ -333,7 +335,7 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 
 ## Releases
 
-- The first version is 0.0.1. The app and the library share one version, in `Cargo.toml`.
+- The first version was 0.0.1, which did not start on Windows without a graphics driver. 0.0.2 fixes that. The app and the library share one version, in `Cargo.toml`.
 - A release is started by hand on GitHub, with its version. It stops if that is not the version in `Cargo.toml`, if it has been released already, or if it is not made from `main`.
 - Each release has a tag such as `v0.0.1`, checksums and one file for each system:
 
@@ -347,7 +349,7 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 - Each file has a `licences` folder with the licences of the app, of every library in it and of Rust's own library. The list is made for each release, and a library with a licence that is not in [about.toml](.github/licences/about.toml) stops it.
 - The release notes start by saying that only the Linux version has been tested. This stays until someone has run the others.
 - The Windows and macOS versions are not signed by a known developer, so those systems warn about them.
-- Before a release, all tests also run on Windows and macOS. There, a stand-in for a slicer is registered for 3MF files, to check that **Send to slicer** opens it with the file.
+- Before a release, all tests also run on Windows and macOS. There, a stand-in for a slicer is registered for 3MF files, to check that **Send to slicer** opens it with the file. The finished app is also started on both, on Windows without a graphics card, and must show its window.
 - Pull requests that change the release or the libraries build the files as well, but do not publish them.
 
 ## Quality
