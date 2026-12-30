@@ -9,6 +9,7 @@ mod drawer;
 mod fonts;
 mod help;
 mod label;
+mod new_version;
 mod part;
 mod photo_import;
 mod preview;

@@ -65,7 +65,7 @@ There will not be a command-line version.
 
 - **Add items from photo…** opens a photo of items lying on a sheet of white A4 or Letter paper. All four edges of the paper have to be visible, as they give the scale and the angle that the photo was taken from. This can be repeated, and each photo adds its items to the box.
 - A photo can also be dropped on the window, whichever part is showing. While it is over the window, a message over everything says that it can be dropped. Once a photo has been read, dropped or not, the app changes to the shadow box and shows it.
-  - Only one photo can be dropped at a time. None can be dropped while another photo is being opened or checked, as that would lose what was done with it, or while the help or the settings are open. The message over the window says so, and stays above the preview after dropping.
+  - Only one photo can be dropped at a time. None can be dropped while another photo is being opened or checked, as that would lose what was done with it, or while the help, the settings or the question about new versions covers the window. The message over the window says so, and stays above the preview after dropping.
   - A file that is not a photo, or a folder, gives the same error as in the file dialog. The app does not change to the shadow box then.
   - An error about a photo stays until the next photo is opened, the one being checked is closed, or another kind of part is chosen.
   - This works on Windows, macOS and Linux with X11. It does nothing on Linux with Wayland, as winit, the library that egui uses for windows, does not support dropping files there yet. The file dialog works on all of them. Dropping has only been tested with X11.
@@ -127,23 +127,35 @@ Makes a baseplate for the inside length and width of a drawer, in millimetres.
 - A **Settings** button beside **Help**, or Ctrl+comma, opens the settings over the rest of the window. Every value that the app starts with has a setting. Limits, such as the largest bin, do not.
 - There are five pages:
 
-| Page         | Settings                                                                                                                                              |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| General      | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window |
-| Bins         | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, which baseplates and shadow boxes share                       |
-| Baseplates   | Fit to drawer, the size of the drawer, space to leave, sides with edging, screw holes and the size of the screw                                       |
-| Labels       | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                |
-| Shadow boxes | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices          |
+| Page         | Settings                                                                                                                                                                         |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General      | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window, checking for new versions |
+| Bins         | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, which baseplates and shadow boxes share                                                  |
+| Baseplates   | Fit to drawer, the size of the drawer, space to leave, sides with edging, screw holes and the size of the screw                                                                  |
+| Labels       | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                                           |
+| Shadow boxes | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices                                     |
 
 - Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
 - The filament density and the infill have no controls in the window. They change the weight beside the size straight away, even while the settings are open.
 - **Use now** also changes the controls in the window to the settings. Items in a shadow box stay as they are, and a photo that is open changes too.
 - **Copy from window** changes the settings to what the controls in the window are.
-- **Restore original** changes every setting on all pages back to what it is in a new installation.
+- **Restore original** changes every setting on all pages back to what it is in a new installation. It leaves out whether to [check for new versions](#new-versions), as that is an answer from the user and not a starting value.
 - Settings are saved when they are closed, or when the app closes. If that fails, the app says so.
 - They are in `gridfinity-generator/settings.txt` in `$XDG_CONFIG_HOME`, or `~/.config` if that is not set: a text file with a line such as `length = 1` for each setting. Values that make no sense are replaced by the original ones, and the app names them. Closing the settings repairs the file. Numbers outside the limits are moved to the nearest one allowed.
 - The font is kept by name. If it is not installed, the system's sans-serif font is used until it is.
 - The defaults given in the rest of this document are those of a new installation.
+
+### New versions
+
+- The app can show a message with a link when a newer version has been released. It does not download or install anything, as the releases are not signed. This is all that it uses the internet for.
+- It asks first, over the rest of the window: **Check for new versions** or **Do not check**. Nothing is sent before the user agrees. Closing the question is not an answer, so it comes back the next time the app opens. Existing installations are asked too.
+- The answer can be changed under **Settings > General**, and counts once the settings are closed. It is `check for new versions` in the settings file: `ask`, `on` or `off`. If the file could not be read properly, the app does not ask until closing the settings has repaired it.
+- When it is on, the app checks once each time it opens. It asks `https://github.com/TimMurphy/gridfinity-generator/releases/latest` where the page of the latest release is, and does not open that page. Drafts and pre-releases do not count.
+- GitHub sees the user's IP address, as any website does. The app sends nothing else about the user: no version, system details or cookies, and the same name, `gridfinity-generator`, for everyone.
+- The check runs in the background for at most about 10 seconds, and does not delay opening or closing the app. If it fails, as when offline, the app says nothing.
+- The reply is not trusted. It has to be the address of a release of this project with a version of exactly three numbers, which are compared as numbers. The link always goes to the address above, and never to one from the reply.
+- The message is above the preview until the app closes or checking is switched off. It does not appear while the mouse button is down, as it moves the plan of a shadow box.
+- The connection uses [ureq](https://github.com/algesten/ureq) and [rustls](https://github.com/rustls/rustls) with the system's certificates, and any proxy in the usual environment variables.
 
 ### Help
 
