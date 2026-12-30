@@ -11,7 +11,8 @@ use crate::fonts::Fonts;
 use crate::label;
 use crate::photo_import::{PAPERS, SENSITIVITIES};
 use crate::settings::{
-    GAPS, Settings, VIEW_TILTS, VIEW_TURNS, WINDOW_HEIGHTS, WINDOW_WIDTHS, deepest_of_all,
+    DENSITIES, GAPS, INFILLS, Settings, VIEW_TILTS, VIEW_TURNS, WINDOW_HEIGHTS, WINDOW_WIDTHS,
+    deepest_of_all,
 };
 use crate::shadow::{CLEARANCES, WIDEST_SCOOP};
 use crate::theme;
@@ -168,6 +169,19 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     field(ui, "Colour", |ui| {
         colour_box(ui, "colour", &mut settings.colours.body)
     });
+    let hint = "For the rough weight beside the size of the part, which changes straight away";
+    let density = egui::DragValue::new(&mut settings.density)
+        .range(DENSITIES)
+        .speed(0.01)
+        .max_decimals(2)
+        .suffix(" g/cm³");
+    field(ui, "Filament density", |ui| ui.add(density))
+        .on_hover_text(format!("{hint}. PLA is about 1.24, and PETG about 1.27."));
+    let infill = egui::DragValue::new(&mut settings.infill)
+        .range(INFILLS)
+        .suffix("%");
+    field(ui, "Infill", |ui| ui.add(infill))
+        .on_hover_text(format!("{hint}. Your slicer has its own setting for it."));
     let [turn, tilt] = &mut settings.view;
     for (name, value, range) in [
         ("Preview turn", turn, VIEW_TURNS),

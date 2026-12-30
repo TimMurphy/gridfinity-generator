@@ -1,6 +1,6 @@
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Mesh, ShadowBoxOptions,
-    baseplate, hollow_bin, hollow_bin_parts, shadow_box,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Filling, Magnet, Mesh,
+    ShadowBoxOptions, baseplate, hollow_bin, hollow_bin_parts, shadow_box,
 };
 
 /// The longest text to put in a file name.
@@ -18,6 +18,18 @@ pub enum Part {
 pub struct Pieces {
     pub body: Mesh,
     pub text: Option<Mesh>,
+}
+
+impl Pieces {
+    /// Roughly how a slicer fills them.
+    pub fn filling(&self) -> Filling {
+        let body = Filling::new(&self.body);
+        let text = self.text.as_ref().map(Filling::new).unwrap_or_default();
+        Filling {
+            shell: body.shell + text.shell,
+            inside: body.inside + text.inside,
+        }
+    }
 }
 
 /// Red, green and blue of each piece.
