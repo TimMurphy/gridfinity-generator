@@ -54,7 +54,7 @@ impl Topic {
             Self::Parts => &[
                 (
                     "Colour:",
-                    "choose a common one from the list, or type a code such as #FF8000 in the box below it.",
+                    "choose from the list, or type a code such as #FF8000.",
                 ),
                 (
                     "Stacking lip:",
@@ -70,15 +70,19 @@ impl Topic {
                 ),
                 (
                     "Magnet holes:",
-                    "four in each grid square, made a little larger than the magnet size you type. Magnets need glue.",
+                    "four in each grid square, a little larger than the magnets, which need glue.",
                 ),
                 (
                     "Fit to drawer:",
-                    "makes a baseplate fill a drawer, with edging beside the units.",
+                    "a baseplate with edging to fill a drawer.",
                 ),
                 (
                     "Screw holes:",
                     "one in the middle of each square of a baseplate, for countersunk screws.",
+                ),
+                (
+                    "Split for print bed:",
+                    "cuts a baseplate into pieces that fit on the bed in the settings.",
                 ),
             ],
             Self::Photos => &[

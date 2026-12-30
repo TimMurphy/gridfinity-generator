@@ -7,6 +7,7 @@ use gridfinity::{
 };
 
 use crate::app::{KINDS, MAX_UNITS, magnet_boxes, millimetres_box, screw_boxes};
+use crate::bed::{bed_boxes, split_switch};
 use crate::drawer::drawer_boxes;
 use crate::fonts::Fonts;
 use crate::label;
@@ -236,6 +237,8 @@ fn baseplates(ui: &mut egui::Ui, settings: &mut Settings) {
     drawer_boxes(ui, &mut settings.drawer);
     switch(ui, &mut settings.screw_holes, "Screw holes");
     screw_boxes(ui, &mut settings.screw);
+    split_switch(ui, &mut settings.split);
+    bed_boxes(ui, &mut settings.bed);
 }
 
 fn shadow_boxes(ui: &mut egui::Ui, settings: &mut Settings) {

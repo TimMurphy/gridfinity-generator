@@ -17,6 +17,7 @@ mod pockets;
 mod scoop;
 mod screws;
 mod shadow_box;
+mod split;
 mod stacking_lip;
 mod stl;
 mod surface;
@@ -46,6 +47,7 @@ pub use shadow_box::{
     FINGER_SCOOP_WIDTH, FingerScoop, Item, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
     ShadowBoxOptions, deepest_pocket, shadow_box,
 };
+pub use split::{Bed, Split, split_baseplate};
 pub use stacking_lip::STACKING_LIP_HEIGHT;
 pub use text::Font;
-pub use three_mf::{NamedMesh, write_3mf};
+pub use three_mf::{NamedMesh, write_3mf, write_3mf_objects};

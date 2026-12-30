@@ -7,9 +7,10 @@ use std::thread;
 use eframe::egui;
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Drawer, Edging, GRID_PITCH, Magnet,
-    SMALLEST_SCOOP, Screw, UNIT_HEIGHT, largest_scoop,
+    SMALLEST_SCOOP, Screw, Split, UNIT_HEIGHT, largest_scoop,
 };
 
+use crate::bed::{pieces_note, split_switch};
 use crate::dialog;
 use crate::drawer::{MOST, drawer_boxes, too_large_note, why_too_small};
 use crate::help::{Help, Topic};
@@ -87,6 +88,8 @@ pub struct App {
     screw_holes: bool,
     /// As chosen, which can be a smaller head than this screw allows.
     screw: Screw,
+    /// The size of the bed is in the settings.
+    is_split: bool,
     /// Only hollow bins use these.
     stacking_lip: bool,
     scoop: bool,
@@ -140,6 +143,7 @@ impl App {
             drawer: settings.drawer,
             screw_holes: settings.screw_holes,
             screw: settings.screw,
+            is_split: settings.split,
             stacking_lip: settings.stacking_lip,
             scoop: settings.scoop,
             scoop_radius: settings.scoop_radius,
@@ -209,6 +213,7 @@ impl App {
         self.drawer = settings.drawer;
         self.screw_holes = settings.screw_holes;
         self.screw = settings.screw;
+        self.is_split = settings.split;
         self.label.choices = settings.label;
         self.shadow_lip = settings.shadow_lip;
         self.shadow.clearance = settings.clearance;
@@ -238,6 +243,8 @@ impl App {
             drawer: self.drawer,
             screw_holes: self.screw_holes,
             screw: self.screw,
+            split: self.is_split,
+            bed: self.settings.bed,
             label: self.label.choices.clone(),
             shadow_lip: self.shadow_lip,
             clearance: self.shadow.clearance,
@@ -291,9 +298,16 @@ impl App {
         let (side, main) = space.split_left_right_at_x(space.left() + SIDEBAR_WIDTH);
         let part = sidebar(ui, side, |ui| {
             self.show_kinds(ui);
-            // A message about a size can come below the buttons.
-            let message = ui.text_style_height(&egui::TextStyle::Body);
-            let below = SEND_HEIGHT + SAVE_HEIGHT + message + 3.0 * ui.spacing().item_spacing.y;
+            // Messages about the size can come below the buttons, each on a line.
+            let is_too_large = self.drawer_to_fit().and_then(too_large_note).is_some();
+            let messages = if is_too_large && self.is_split {
+                2.0
+            } else {
+                1.0
+            };
+            let space = ui.spacing().item_spacing.y;
+            let message = ui.text_style_height(&egui::TextStyle::Body) + space;
+            let below = SEND_HEIGHT + SAVE_HEIGHT + 2.0 * space + messages * message;
             let height = ui.available_height() - below;
             scrolling(ui, "controls", height, |ui| self.show_controls(ui));
             self.sidebar_buttons(ui);
@@ -481,6 +495,22 @@ impl App {
             .map_or((chosen, Edging::NONE), |drawer| drawer.fill(MOST))
     }
 
+    /// Where to cut a baseplate, or `None` if it stays whole.
+    fn split(&self) -> Option<Split> {
+        let (units, edging) = self.baseplate_units();
+        let split = self
+            .is_split
+            .then(|| self.settings.bed.split(units, edging));
+        split.flatten().filter(|split| split.count() > 1)
+    }
+
+    /// How many pieces the baseplate is cut into, or an error if none fit on the bed.
+    fn split_note(&self) -> Option<Result<String, String>> {
+        let (units, edging) = self.baseplate_units();
+        (self.kind == Kind::Baseplate && self.is_split)
+            .then(|| pieces_note(self.settings.bed, units, edging))
+    }
+
     /// The sizes that this kind of part has.
     fn sizes<'a>(&self, units: &'a mut BinUnits) -> Vec<Size<'a>> {
         let (min, max) = (BinUnits::MIN, MAX_UNITS);
@@ -520,15 +550,21 @@ impl App {
             if self.screw_holes {
                 screw_boxes(ui, &mut self.screw);
             }
+            split_switch(ui, &mut self.is_split);
         }
     }
 
     /// Whether a part can be saved or sent. Only one file dialog can be open at a
-    /// time, a label needs its font, and a baseplate has to fit in its drawer.
+    /// time, a label needs its font, and a baseplate has to fit in its drawer and on the
+    /// print bed.
     fn is_free(&self) -> bool {
         let is_waiting = self.kind == Kind::Bin && self.label.is_waiting_for_font();
         let is_too_large = self.drawer_to_fit().and_then(why_too_small).is_some();
-        self.busy.is_none() && !self.shadow.is_loading() && !is_waiting && !is_too_large
+        self.busy.is_none()
+            && !self.shadow.is_loading()
+            && !is_waiting
+            && !is_too_large
+            && !matches!(self.split_note(), Some(Err(_)))
     }
 
     /// The buttons for saving and sending, as wide as the sidebar.
@@ -693,9 +729,20 @@ impl App {
         if let Some(drawer) = self.drawer_to_fit() {
             if let Some(message) = why_too_small(drawer) {
                 ui.colored_label(ui.visuals().error_fg_color, message);
-            } else if let Some(message) = too_large_note(drawer) {
+                return;
+            }
+            if let Some(message) = too_large_note(drawer) {
                 ui.label(message);
             }
+        }
+        match self.split_note() {
+            Some(Ok(message)) => {
+                ui.label(message);
+            }
+            Some(Err(message)) => {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
+            None => {}
         }
     }
 
@@ -807,12 +854,13 @@ impl App {
             )),
             Kind::Baseplate => {
                 let (units, edging) = self.baseplate_units();
-                Part::Baseplate(BaseplateOptions {
+                let options = BaseplateOptions {
                     units,
                     edging,
                     magnet: self.magnet_holes.then_some(self.magnet),
                     screw: self.screw_holes.then_some(self.screw),
-                })
+                };
+                Part::Baseplate(options, self.split())
             }
         }
     }
@@ -1180,7 +1228,7 @@ mod tests {
         }
 
         let edging = |harness: &Harness<'_, App>| match harness.state().part() {
-            Part::Baseplate(options) => options.edging,
+            Part::Baseplate(options, _) => options.edging,
             _ => panic!("expected a baseplate"),
         };
         let both = Edging {
@@ -1280,6 +1328,122 @@ mod tests {
         }
     }
 
+    /// Where the baseplate is cut, if it is.
+    fn cuts(harness: &Harness<'_, App>) -> Option<Split> {
+        match harness.state().part() {
+            Part::Baseplate(_, split) => split,
+            _ => panic!("expected a baseplate"),
+        }
+    }
+
+    #[test]
+    fn a_baseplate_is_split_to_fit_the_bed_in_the_settings() {
+        let mut harness = harness(App {
+            kind: Kind::Baseplate,
+            ..App::default()
+        });
+        type_units(&mut harness, "Length", "6");
+        assert_eq!(cuts(&harness), None);
+        assert!(harness.query_by_label_contains("bed in Settings").is_none());
+        harness.get_by_label("Split for print bed").click();
+        harness.run();
+        let split = cuts(&harness).unwrap();
+        assert_eq!((split.columns, split.rows), (vec![3, 3], vec![1]));
+        harness.get_by_label("2 pieces for the 220 × 220 mm bed in Settings.");
+        // It still takes up as much space.
+        harness.get_by_label("Size: 252 × 42 × 5 mm");
+        let stem = harness.state().part().file_stem();
+        assert_eq!(stem, "baseplate-6x1-2-pieces");
+
+        // The size of the bed counts straight away.
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Baseplates").click();
+        harness.run();
+        type_units(&mut harness, "Bed length", "256");
+        harness.get_by_label("Close").click();
+        harness.run();
+        // What fits is not changed at all.
+        assert_eq!(cuts(&harness), None);
+        harness.get_by_label("One piece for the 256 × 220 mm bed in Settings.");
+        assert_eq!(harness.state().part().file_stem(), "baseplate-6x1");
+        harness.state_mut().settings.bed.length = 220.0;
+        harness.state_mut().settings.bed.width = 256.0;
+        harness.run();
+        assert_eq!(cuts(&harness), None);
+        harness.get_by_label("One piece, once turned, for the 220 × 256 mm bed in Settings.");
+
+        // Other parts are never cut.
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        assert!(harness.query_by_label("Split for print bed").is_none());
+        assert!(harness.query_by_label_contains("bed in Settings").is_none());
+    }
+
+    #[test]
+    fn a_baseplate_with_pieces_too_large_for_the_bed_cannot_be_saved() {
+        let mut harness = drawer(125.0, 200.0);
+        harness.state_mut().is_split = true;
+        harness.state_mut().settings.bed = gridfinity::Bed {
+            length: 60.0,
+            width: 57.49,
+        };
+        harness.run();
+        // Two units and 20 mm of edging on both sides, by four units and 15.5 mm.
+        let message = "The bed in Settings has to be at least 62 × 57.5 mm.";
+        harness.get_by_label(message);
+        assert_eq!(cuts(&harness), None);
+        let is_disabled = |harness: &Harness<'_, App>| {
+            let button = harness.get_by_label("Save STL…");
+            button.accesskit_node().is_disabled()
+        };
+        assert!(is_disabled(&harness));
+        // The other way round is large enough.
+        harness.state_mut().settings.bed.length = 57.5;
+        harness.state_mut().settings.bed.width = 62.0;
+        harness.run();
+        assert!(cuts(&harness).unwrap().turned);
+        assert!(!is_disabled(&harness));
+
+        // A drawer that is too small comes first, and other parts can be saved.
+        harness.state_mut().settings.bed.length = 42.0;
+        harness.state_mut().drawer.length = 10.0;
+        harness.run();
+        harness.get_by_label_contains("The drawer has to be");
+        assert!(harness.query_by_label_contains("bed in Settings").is_none());
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        assert!(!is_disabled(&harness));
+    }
+
+    #[test]
+    fn messages_about_the_pieces_fit_below_the_buttons() {
+        let [_, (mut harness, _), _] = with_every_control();
+        // Too long, so that there is a message about the drawer as well.
+        let drawer = &mut harness.state_mut().drawer;
+        (drawer.length, drawer.width) = (2000.0, 65.0);
+        for (length, text) in [(1234.56, " pieces "), (50.0, "at least")] {
+            harness.state_mut().settings.bed = gridfinity::Bed {
+                length,
+                width: 60.55,
+            };
+            for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+                harness.set_size(size);
+                harness.run();
+                let drawer = harness.get_by_label_contains("is the most").rect();
+                let pieces = harness.get_by_label_contains(text).rect();
+                let save = harness.get_by_label("Save STL…").rect();
+                assert!(drawer.top() >= save.bottom(), "{drawer:?} {save:?}");
+                assert!(pieces.top() >= drawer.bottom(), "{pieces:?} {drawer:?}");
+                assert!(pieces.height() < 20.0, "{pieces:?}");
+                assert!(pieces.bottom() <= size.y - 8.0, "{pieces:?}");
+                if size != SMALLEST_WINDOW {
+                    assert_eq!(scroll_bar(&harness), None);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_scoop_can_be_as_large_as_the_bin_allows() {
         let mut harness = harness(App::default());
@@ -1329,7 +1493,7 @@ mod tests {
         type_units(&mut harness, "Magnet thickness", "3");
         harness.get_by_label("Size: 42 × 42 × 9.4 mm");
         type_units(&mut harness, "Magnet diameter", "99");
-        let Part::Baseplate(options) = harness.state().part() else {
+        let Part::Baseplate(options, _) = harness.state().part() else {
             panic!("expected a baseplate");
         };
         let magnet = Magnet {
@@ -1357,7 +1521,7 @@ mod tests {
         assert_eq!(harness.state().part().file_stem(), "baseplate-1x1-screws");
 
         let head = |harness: &Harness<'_, App>| match harness.state().part() {
-            Part::Baseplate(options) => options.screw.unwrap().countersink_diameter(),
+            Part::Baseplate(options, _) => options.screw.unwrap().countersink_diameter(),
             _ => panic!("expected a baseplate"),
         };
         type_units(&mut harness, "Head diameter", "5");
@@ -2128,6 +2292,7 @@ mod tests {
             fit_drawer: true,
             magnet_holes: true,
             screw_holes: true,
+            is_split: true,
             ..App::default()
         };
         let mut shadow_box = shadow_box();
@@ -2136,7 +2301,7 @@ mod tests {
         shadow_box.get_by_label("Magnet holes").click();
         [
             (harness(bin), "Text colour"),
-            (harness(baseplate), "Head diameter"),
+            (harness(baseplate), "Split for print bed"),
             (shadow_box, "Delete"),
         ]
     }
@@ -2245,7 +2410,7 @@ mod tests {
             harness.run();
             let bar = scroll_bar(&harness).expect(last);
             // The drawer decides the length of a baseplate.
-            let first = if last == "Head diameter" {
+            let first = if last == "Split for print bed" {
                 "Fit to drawer"
             } else {
                 "Length"
@@ -2313,7 +2478,7 @@ mod tests {
         for (page, last) in [
             ("General", "Window height"),
             ("Bins", "Magnet thickness"),
-            ("Baseplates", "Head diameter"),
+            ("Baseplates", "Bed width"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {
@@ -2720,6 +2885,7 @@ mod tests {
         assert_eq!(current.new_items, Settings::default().new_items);
         assert_eq!(current.density, Settings::default().density);
         assert_eq!(current.infill, Settings::default().infill);
+        assert_eq!(current.bed, Settings::default().bed);
         assert_eq!(current.label, settings.label);
         app.use_settings();
         assert_eq!(app.current(), Settings::default());
@@ -3033,6 +3199,7 @@ mod tests {
         for (page, last) in [
             ("General", "Window height"),
             ("Bins", "Magnet thickness"),
+            ("Baseplates", "Bed width"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {

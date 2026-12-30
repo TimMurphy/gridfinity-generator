@@ -1,6 +1,6 @@
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Filling, Magnet, Mesh,
-    ShadowBoxOptions, baseplate, hollow_bin, hollow_bin_parts, shadow_box,
+    ShadowBoxOptions, Split, baseplate, hollow_bin, hollow_bin_parts, shadow_box, split_baseplate,
 };
 
 /// The longest text to put in a file name.
@@ -15,7 +15,8 @@ pub fn hundredths(value: f64) -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Bin(BinOptions),
-    Baseplate(BaseplateOptions),
+    /// Cut into pieces if there is a split.
+    Baseplate(BaseplateOptions, Option<Split>),
     ShadowBox(ShadowBoxOptions),
 }
 
@@ -74,8 +75,16 @@ impl Part {
     pub fn outside_size(&self) -> [f64; 3] {
         match self {
             Self::Bin(options) => options.outside_size(),
-            Self::Baseplate(options) => options.outside_size(),
+            Self::Baseplate(options, _) => options.outside_size(),
             Self::ShadowBox(options) => options.outside_size(),
+        }
+    }
+
+    /// Like [`Self::outside_size`], but with the gaps between any pieces.
+    pub fn preview_size(&self) -> [f64; 3] {
+        match self {
+            Self::Baseplate(options, Some(split)) => split.outside_size(options),
+            _ => self.outside_size(),
         }
     }
 
@@ -86,7 +95,7 @@ impl Part {
                 label_tab: None,
                 ..options.clone()
             }),
-            Self::Baseplate(options) => Self::Baseplate(*options),
+            Self::Baseplate(options, split) => Self::Baseplate(*options, split.clone()),
             Self::ShadowBox(options) => Self::ShadowBox(ShadowBoxOptions {
                 items: Vec::new(),
                 clearance: 0.0,
@@ -99,11 +108,34 @@ impl Part {
     pub fn mesh(&self) -> Mesh {
         match self {
             Self::Bin(options) => hollow_bin(options),
-            Self::Baseplate(options) => baseplate(options),
+            Self::Baseplate(options, None) => baseplate(options),
+            Self::Baseplate(..) => {
+                let pieces = self.baseplate_pieces().into_iter().map(|(_, mesh)| mesh);
+                Mesh::joined(&pieces.collect::<Vec<_>>())
+            }
             Self::ShadowBox(options) => shadow_box(options),
         }
     }
 
+    /// The pieces that a baseplate is cut into, with their names, as they go on the
+    /// print bed. There are none if it is whole.
+    pub fn baseplate_pieces(&self) -> Vec<(String, Mesh)> {
+        let Self::Baseplate(options, Some(split)) = self else {
+            return Vec::new();
+        };
+        let columns = split.columns.len();
+        let meshes = split_baseplate(options, split).into_iter().enumerate();
+        let pieces = meshes.map(|(i, mut mesh)| {
+            if split.turned {
+                mesh.turn();
+            }
+            let (row, column) = (i / columns + 1, i % columns + 1);
+            (format!("Baseplate, row {row}, column {column}"), mesh)
+        });
+        pieces.collect()
+    }
+
+    /// What the preview shows. A baseplate that is cut is never turned here.
     pub fn pieces(&self) -> Pieces {
         match self {
             Self::Bin(options) => {
@@ -113,7 +145,11 @@ impl Part {
                     text: parts.text,
                 }
             }
-            Self::Baseplate(_) | Self::ShadowBox(_) => Pieces {
+            Self::Baseplate(options, Some(split)) => Pieces {
+                body: Mesh::joined(&split_baseplate(options, split)),
+                text: None,
+            },
+            Self::Baseplate(..) | Self::ShadowBox(_) => Pieces {
                 body: self.mesh(),
                 text: None,
             },
@@ -124,7 +160,7 @@ impl Part {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Bin(_) => "Bin",
-            Self::Baseplate(_) => "Baseplate",
+            Self::Baseplate(..) => "Baseplate",
             Self::ShadowBox(_) => "Shadow box",
         }
     }
@@ -166,7 +202,7 @@ impl Part {
                 let magnets = magnets(options.magnet);
                 format!("shadow-box-{length}x{width}x{height}{lip}{magnets}")
             }
-            Self::Baseplate(options) => {
+            Self::Baseplate(options, split) => {
                 let BaseplateUnits { length, width } = options.units;
                 let magnets = magnets(options.magnet);
                 let screws = if options.screw.is_some() {
@@ -181,7 +217,9 @@ impl Part {
                     let [length, width, _] = options.outside_size().map(hundredths);
                     format!("-{length}x{width}mm")
                 };
-                format!("baseplate-{length}x{width}{outside}{magnets}{screws}")
+                let pieces = split.as_ref().map(Split::count);
+                let pieces = pieces.map_or(String::new(), |count| format!("-{count}-pieces"));
+                format!("baseplate-{length}x{width}{outside}{magnets}{screws}{pieces}")
             }
         }
     }
@@ -209,6 +247,53 @@ mod tests {
         assert_eq!(for_file_name(" M3 × 10/12 \"Écrous\"… "), "M3-10-12-Écrous");
         assert_eq!(for_file_name("../.."), "");
         assert_eq!(for_file_name(&"ab ".repeat(50)).chars().count(), 38 + 2);
+    }
+
+    #[test]
+    fn the_pieces_of_a_baseplate_say_where_they_belong() {
+        let options = BaseplateOptions {
+            units: BaseplateUnits {
+                length: 3,
+                width: 2,
+            },
+            edging: Edging::NONE,
+            magnet: None,
+            screw: None,
+        };
+        let whole = Part::Baseplate(options, None);
+        assert!(whole.baseplate_pieces().is_empty());
+        for turned in [false, true] {
+            let split = Split {
+                columns: vec![2, 1],
+                rows: vec![1, 1],
+                turned,
+            };
+            let part = Part::Baseplate(options, Some(split));
+            let pieces = part.baseplate_pieces();
+            let names = pieces.iter().map(|(name, _)| name.as_str());
+            let expected = [
+                "Baseplate, row 1, column 1",
+                "Baseplate, row 1, column 2",
+                "Baseplate, row 2, column 1",
+                "Baseplate, row 2, column 2",
+            ];
+            assert_eq!(names.collect::<Vec<_>>(), expected);
+
+            // Only files have them turned. There is 10 mm between the pieces.
+            let size = |mesh: &Mesh| {
+                [0, 1].map(|i| {
+                    let values = mesh.vertices.iter().map(|v| v[i]);
+                    let highest = values.clone().fold(f64::MIN, f64::max);
+                    (highest - values.fold(f64::MAX, f64::min)).round()
+                })
+            };
+            let turn = |[x, y]: [f64; 2]| if turned { [y, x] } else { [x, y] };
+            assert_eq!(size(&pieces[0].1), turn([84.0, 42.0]));
+            assert_eq!(size(&part.mesh()), turn([136.0, 94.0]));
+            assert_eq!(size(&part.pieces().body), [136.0, 94.0]);
+            assert_eq!(part.preview_size(), [136.0, 94.0, 5.0]);
+            assert_eq!(part.outside_size(), [126.0, 84.0, 5.0]);
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ use crate::magnets::{
     FaceWithHoles, MAGNET_HOLE_OFFSET, Magnet, add_magnet_hole, circle, magnet_holes,
 };
 use crate::screws::Screw;
+use crate::split::Outside;
 use crate::surface::Surface;
 
 /// Height of a baseplate without holes for magnets or screws.
@@ -112,6 +113,12 @@ impl BaseplateOptions {
 ///
 /// Panics if either size is zero, or if any edging is less than zero.
 pub fn baseplate(options: &BaseplateOptions) -> Mesh {
+    baseplate_piece(options, Outside::ALL)
+}
+
+/// Like [`baseplate`], with square corners at the ends of every side that is not on the
+/// outside.
+pub(crate) fn baseplate_piece(options: &BaseplateOptions, outside: Outside) -> Mesh {
     let units = options.units;
     assert!(
         units.length >= 1 && units.width >= 1,
@@ -190,18 +197,18 @@ pub fn baseplate(options: &BaseplateOptions) -> Mesh {
     grid.fill_gaps(&mut surface, 0.0, RADIUS, Facing::Down);
     grid.fill_gaps(&mut surface, top, RADIUS, Facing::Up);
 
-    let [bottom, outer_bottom] = grid.edged_rings(&mut surface, 0.0, RADIUS, edging);
-    let [top, outer_top] = grid.edged_rings(&mut surface, top, RADIUS, edging);
+    let [bottom, outer_bottom] = grid.edged_rings(&mut surface, 0.0, RADIUS, edging, outside);
+    let [top, outer_top] = grid.edged_rings(&mut surface, top, RADIUS, edging, outside);
     surface.join(&bottom, &outer_bottom);
     surface.join(&outer_bottom, &outer_top);
     surface.join(&outer_top, &top);
 
     let mut mesh = surface.into_mesh();
     // The grid is centred so far, which is not the middle if the edging differs.
-    for [x, y, _] in &mut mesh.vertices {
-        *x += (edging.left - edging.right) / 2.0;
-        *y += (edging.front - edging.back) / 2.0;
-    }
+    mesh.move_by([
+        (edging.left - edging.right) / 2.0,
+        (edging.front - edging.back) / 2.0,
+    ]);
     mesh
 }
 

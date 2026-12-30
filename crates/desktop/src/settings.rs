@@ -7,12 +7,13 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use gridfinity::{
-    BinUnits, Drawer, LengthEdging, Magnet, NARROWEST_FINGER_SCOOP, Paper, SHALLOWEST_POCKET,
+    Bed, BinUnits, Drawer, LengthEdging, Magnet, NARROWEST_FINGER_SCOOP, Paper, SHALLOWEST_POCKET,
     SHALLOWEST_TEXT, SMALLEST_SCOOP, Screw, Side, TabPosition, TextStyle, WidthEdging,
     deepest_pocket, deepest_text, largest_scoop,
 };
 
 use crate::app::{Kind, MAX_UNITS};
+use crate::bed::BEDS;
 use crate::drawer::{DRAWERS, SPACES};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
 use crate::new_version::VersionCheck;
@@ -60,6 +61,9 @@ pub struct Settings {
     pub drawer: Drawer,
     pub screw_holes: bool,
     pub screw: Screw,
+    pub split: bool,
+    /// Of the printer, so this has no control in the window.
+    pub bed: Bed,
     pub label: LabelChoices,
     pub shadow_lip: bool,
     pub clearance: f64,
@@ -101,6 +105,11 @@ impl Default for Settings {
             },
             screw_holes: false,
             screw: Screw::STANDARD,
+            split: false,
+            bed: Bed {
+                length: 220.0,
+                width: 220.0,
+            },
             label: LabelChoices::default(),
             shadow_lip: false,
             clearance: 0.5,
@@ -307,6 +316,12 @@ impl Settings {
                     diameter: screw_diameter,
                     head_diameter,
                 },
+            split,
+            bed:
+                Bed {
+                    length: bed_length,
+                    width: bed_width,
+                },
             label,
             shadow_lip,
             clearance,
@@ -376,6 +391,9 @@ impl Settings {
             "screw head diameter",
             Number(head_diameter, narrow.head_diameters()),
         );
+        visit("split baseplates", Switch(split));
+        visit("bed length", Number(bed_length, BEDS));
+        visit("bed width", Number(bed_width, BEDS));
 
         visit("label side", Name(side));
         visit("label position", Name(position));

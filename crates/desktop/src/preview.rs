@@ -283,7 +283,7 @@ impl View {
 
     /// `aspect` is the width of the picture divided by its height.
     fn camera(self, part: &Part, aspect: f32) -> Camera {
-        let size = part.outside_size().map(|x| x as f32);
+        let size = part.preview_size().map(|x| x as f32);
         // A sphere round the part fits, so the part does too however it is turned.
         let radius = size.iter().map(|x| x * x).sum::<f32>().sqrt() / 2.0;
         let tangent = Self::HALF_ANGLE.tan();
@@ -327,7 +327,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use gridfinity::{
-        BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Magnet, Screw,
+        BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Magnet, Screw, Split,
     };
 
     use super::*;
@@ -347,12 +347,26 @@ mod tests {
     }
 
     fn baseplate(length: u32, width: u32, magnet: Option<Magnet>, screw: Option<Screw>) -> Part {
-        Part::Baseplate(BaseplateOptions {
+        let options = BaseplateOptions {
             units: BaseplateUnits { length, width },
             edging: Edging::NONE,
             magnet,
             screw,
-        })
+        };
+        Part::Baseplate(options, None)
+    }
+
+    /// With the most pieces, so that the gaps between them add a lot.
+    fn split_baseplate() -> Part {
+        let Part::Baseplate(options, _) = baseplate(23, 23, None, None) else {
+            unreachable!()
+        };
+        let split = Split {
+            columns: vec![1; 23],
+            rows: vec![1; 23],
+            turned: false,
+        };
+        Part::Baseplate(options, Some(split))
     }
 
     /// Where a point lands in the picture: right, up and depth, from -1 to 1.
@@ -373,8 +387,9 @@ mod tests {
             bin([23, 23, 142]),
             baseplate(23, 23, None, None),
             baseplate(23, 23, Some(Magnet::STANDARD), Some(Screw::STANDARD)),
+            split_baseplate(),
         ] {
-            let [x, y, z] = part.outside_size().map(|v| v as f32);
+            let [x, y, z] = part.preview_size().map(|v| v as f32);
             for (yaw, pitch) in [(0.6, 0.75), (0.0, 0.0), (0.8, 1.57), (2.5, -0.6)] {
                 let view = View {
                     yaw,
