@@ -225,35 +225,47 @@ fn start_row(ui: &mut Ui) {
     }
 }
 
+/// Most controls are at least this wide, and stay with their names.
+const CONTROL: f32 = 70.0;
+
 /// A control with its name. In a sidebar this takes up half of a row.
 pub fn field(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    field_for(ui, name, CONTROL, add)
+}
+
+/// Like [`field`], for a control that is `control` wide. That keeps it with its name.
+pub fn field_for(
+    ui: &mut Ui,
+    name: &str,
+    control: f32,
+    add: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
     let width = share(ui, 2, GAP);
-    field_with_width(ui, name, width, add)
+    field_with_width(ui, name, width, control, add)
 }
 
 /// A control with its name. In a sidebar this takes up a whole row.
 pub fn wide_field(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Response {
     let width = share(ui, 1, GAP);
-    field_with_width(ui, name, width, add)
+    field_with_width(ui, name, width, CONTROL, add)
 }
 
 fn field_with_width(
     ui: &mut Ui,
     name: &str,
     width: f32,
+    control: f32,
     add: impl FnOnce(&mut Ui) -> Response,
 ) -> Response {
     let height = ui.spacing().interact_size.y;
     let align = Layout::left_to_right(Align::Center);
     if !is_sidebar(ui) {
-        // Most controls are at least this wide, and stay with their names.
-        const CONTROL: f32 = 70.0;
         let font = egui::TextStyle::Body.resolve(ui.style());
         let text = ui
             .painter()
             .layout_no_wrap(name.to_owned(), font, Color32::PLACEHOLDER);
         let size = egui::vec2(text.size().x, height);
-        if ui.available_size_before_wrap().x < size.x + CONTROL {
+        if ui.available_size_before_wrap().x < size.x + control {
             start_row(ui);
         }
         let label = ui.allocate_ui_with_layout(size, align, |ui| {

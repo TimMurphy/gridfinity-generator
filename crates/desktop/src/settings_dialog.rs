@@ -7,6 +7,7 @@ use gridfinity::{
 };
 
 use crate::app::{KINDS, MAX_UNITS, magnet_boxes, millimetres_box, screw_boxes};
+use crate::drawer::drawer_boxes;
 use crate::fonts::Fonts;
 use crate::label;
 use crate::new_version::VersionCheck;
@@ -28,14 +29,16 @@ const HEIGHT: f32 = 215.0;
 enum Page {
     #[default]
     Start,
-    Parts,
+    Bins,
+    Baseplates,
     Label,
     ShadowBoxes,
 }
 
-const PAGES: [(Page, &str, &str); 4] = [
+const PAGES: [(Page, &str, &str); 5] = [
     (Page::Start, "General", ""),
-    (Page::Parts, "Bins and baseplates", ""),
+    (Page::Bins, "Bins", ""),
+    (Page::Baseplates, "Baseplates", ""),
     (Page::Label, "Labels", ""),
     (Page::ShadowBoxes, "Shadow boxes", ""),
 ];
@@ -86,7 +89,8 @@ impl SettingsDialog {
             dialog_page(ui, self.page, HEIGHT, buttons, |ui| {
                 rows(ui, |ui| match self.page {
                     Page::Start => general(ui, settings),
-                    Page::Parts => parts(ui, settings),
+                    Page::Bins => bins(ui, settings),
+                    Page::Baseplates => baseplates(ui, settings),
                     Page::Label => self.label(ui, settings, fonts),
                     Page::ShadowBoxes => shadow_boxes(ui, settings),
                 });
@@ -215,16 +219,22 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     }
 }
 
-fn parts(ui: &mut egui::Ui, settings: &mut Settings) {
+fn bins(ui: &mut egui::Ui, settings: &mut Settings) {
     switch(ui, &mut settings.stacking_lip, "Stacking lip");
     switch(ui, &mut settings.label_tab, "Label tab");
     switch(ui, &mut settings.scoop, "Scoop");
     let radii = SMALLEST_SCOOP..=largest_scoop(MAX_UNITS);
     millimetres_box(ui, "Scoop radius", &mut settings.scoop_radius, radii)
         .on_hover_text("Low bins allow less");
-    switch(ui, &mut settings.magnet_holes, "Magnet holes");
-    switch(ui, &mut settings.screw_holes, "Screw holes");
+    switch(ui, &mut settings.magnet_holes, "Magnet holes")
+        .on_hover_text("In shadow boxes and baseplates as well");
     magnet_boxes(ui, &mut settings.magnet);
+}
+
+fn baseplates(ui: &mut egui::Ui, settings: &mut Settings) {
+    switch(ui, &mut settings.fit_drawer, "Fit to drawer");
+    drawer_boxes(ui, &mut settings.drawer);
+    switch(ui, &mut settings.screw_holes, "Screw holes");
     screw_boxes(ui, &mut settings.screw);
 }
 

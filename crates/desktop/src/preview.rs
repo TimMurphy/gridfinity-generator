@@ -326,7 +326,9 @@ impl View {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Magnet, Screw};
+    use gridfinity::{
+        BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Magnet, Screw,
+    };
 
     use super::*;
 
@@ -347,6 +349,7 @@ mod tests {
     fn baseplate(length: u32, width: u32, magnet: Option<Magnet>, screw: Option<Screw>) -> Part {
         Part::Baseplate(BaseplateOptions {
             units: BaseplateUnits { length, width },
+            edging: Edging::NONE,
             magnet,
             screw,
         })

@@ -1,10 +1,15 @@
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Filling, Magnet, Mesh,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Filling, Magnet, Mesh,
     ShadowBoxOptions, baseplate, hollow_bin, hollow_bin_parts, shadow_box,
 };
 
 /// The longest text to put in a file name.
 const LONGEST_NAME: usize = 40;
+
+/// Millimetres to the nearest hundredth.
+pub fn hundredths(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
 
 /// Something the app can show and save.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,7 +174,14 @@ impl Part {
                 } else {
                     ""
                 };
-                format!("baseplate-{length}x{width}{magnets}{screws}")
+                // The size of the drawer it fits, as the units do not say.
+                let outside = if options.edging == Edging::NONE {
+                    String::new()
+                } else {
+                    let [length, width, _] = options.outside_size().map(hundredths);
+                    format!("-{length}x{width}mm")
+                };
+                format!("baseplate-{length}x{width}{outside}{magnets}{screws}")
             }
         }
     }

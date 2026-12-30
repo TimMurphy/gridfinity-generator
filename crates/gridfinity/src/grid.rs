@@ -1,5 +1,6 @@
 use std::f64::consts::FRAC_PI_2;
 
+use crate::baseplate::Edging;
 use crate::surface::{Ring, Surface};
 
 /// Distance between the centres of neighbouring grid squares.
@@ -98,6 +99,48 @@ impl Grid {
                 .into_iter()
                 .map(|point| self.point(point, z, radius)),
         )
+    }
+
+    /// Adds the outline of the whole grid, and the same outline moved out by the
+    /// edging. Where a side of the edging ends beside one without any, both rings have
+    /// the end of the grid's corner, so that the side stays in one line.
+    pub fn edged_rings(
+        self,
+        surface: &mut Surface,
+        z: f64,
+        radius: f64,
+        edging: Edging,
+    ) -> [Ring; 2] {
+        // How far each side moves out, in the order of `sides`.
+        let moves = [
+            [0.0, -edging.front],
+            [edging.right, 0.0],
+            [0.0, edging.back],
+            [-edging.left, 0.0],
+        ];
+        let mut inner = Vec::new();
+        let mut outer = Vec::new();
+        let mut add = |point, [x, y]: [f64; 2]| {
+            let [at_x, at_y, z] = self.point(point, z, radius);
+            inner.push([at_x, at_y, z]);
+            outer.push([at_x + x, at_y + y, z]);
+        };
+        for (i, (corner, cells)) in self.sides().into_iter().enumerate() {
+            let (before, after) = (moves[(i + 3) % 4], moves[i]);
+            let both = [before[0] + after[0], before[1] + after[1]];
+            let at = |cell, corner, step| OutlinePoint { cell, corner, step };
+            // The corner is moved out by both sides, and its ends by one as well.
+            add(at(cells[0], corner, 0), before);
+            for step in 0..=CORNER_SEGMENTS {
+                add(at(cells[0], corner, step), both);
+            }
+            add(at(cells[0], corner, CORNER_SEGMENTS), after);
+            for pair in cells.windows(2) {
+                add(at(pair[0], (corner + 1) % 4, 0), after);
+                add(at(pair[1], corner, CORNER_SEGMENTS), after);
+            }
+        }
+        [inner, outer].map(|points| surface.ring(points))
     }
 
     /// The points of [`Self::outer_ring`], seen from above.

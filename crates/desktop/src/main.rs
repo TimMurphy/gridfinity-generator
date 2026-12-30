@@ -5,6 +5,7 @@
 
 mod app;
 mod dialog;
+mod drawer;
 mod fonts;
 mod help;
 mod label;

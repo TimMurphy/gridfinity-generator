@@ -6,15 +6,16 @@ use std::thread;
 
 use eframe::egui;
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, GRID_PITCH, Magnet, SMALLEST_SCOOP,
-    Screw, UNIT_HEIGHT, largest_scoop,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Drawer, Edging, GRID_PITCH, Magnet,
+    SMALLEST_SCOOP, Screw, UNIT_HEIGHT, largest_scoop,
 };
 
 use crate::dialog;
+use crate::drawer::{MOST, drawer_boxes, too_large_note, why_too_small};
 use crate::help::{Help, Topic};
 use crate::label::LabelForm;
 use crate::new_version::{NewVersion, VersionCheck};
-use crate::part::{Colours, Part};
+use crate::part::{Colours, Part, hundredths};
 use crate::photo_import::PhotoSettings;
 use crate::preview::{Preview, RepaintOnDrop};
 use crate::save::{Format, save_part};
@@ -80,7 +81,9 @@ pub struct App {
     /// Bins and baseplates share this, so that they match.
     magnet_holes: bool,
     magnet: Magnet,
-    /// Only baseplates use these.
+    /// Only baseplates use these. The drawer decides the length and width if they fit it.
+    fit_drawer: bool,
+    drawer: Drawer,
     screw_holes: bool,
     /// As chosen, which can be a smaller head than this screw allows.
     screw: Screw,
@@ -133,6 +136,8 @@ impl App {
             units: settings.units,
             magnet_holes: settings.magnet_holes,
             magnet: settings.magnet,
+            fit_drawer: settings.fit_drawer,
+            drawer: settings.drawer,
             screw_holes: settings.screw_holes,
             screw: settings.screw,
             stacking_lip: settings.stacking_lip,
@@ -200,6 +205,8 @@ impl App {
         self.scoop_radius = settings.scoop_radius;
         self.magnet_holes = settings.magnet_holes;
         self.magnet = settings.magnet;
+        self.fit_drawer = settings.fit_drawer;
+        self.drawer = settings.drawer;
         self.screw_holes = settings.screw_holes;
         self.screw = settings.screw;
         self.label.choices = settings.label;
@@ -227,6 +234,8 @@ impl App {
             scoop_radius: self.scoop_radius,
             magnet_holes: self.magnet_holes,
             magnet: self.magnet,
+            fit_drawer: self.fit_drawer,
+            drawer: self.drawer,
             screw_holes: self.screw_holes,
             screw: self.screw,
             label: self.label.choices.clone(),
@@ -295,10 +304,16 @@ impl App {
         let main = main.with_min_x(main.left() + 12.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             theme::make_roomy(ui);
+            // The longest size only has space beside the buttons in small text.
+            let height = if ui.available_width() < 600.0 {
+                14.0
+            } else {
+                18.0
+            };
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(size_text(&part)).size(18.0))
+                ui.label(egui::RichText::new(size_text(&part)).size(height))
                     .on_hover_text("Outside length, width and height");
-                self.show_weight(ui, &part, egui::FontId::proportional(18.0));
+                self.show_weight(ui, &part, egui::FontId::proportional(height));
                 let end = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
@@ -385,20 +400,15 @@ impl App {
 
     fn show_controls(&mut self, ui: &mut egui::Ui) {
         let is_sidebar = is_sidebar(ui);
-        if is_sidebar {
-            size_card(ui, self.sizes());
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                for (i, (name, value, range)) in self.sizes().into_iter().enumerate() {
-                    if i > 0 {
-                        ui.label("×");
-                    }
-                    field(ui, name, |ui| {
-                        // Just wide enough for the largest size.
-                        stepper(ui, name, value, range, egui::vec2(72.0, 20.0))
-                    });
+        self.show_sizes(ui);
+        if self.kind == Kind::Baseplate {
+            section(ui, "Drawer", |ui| {
+                switch(ui, &mut self.fit_drawer, "Fit to drawer").on_hover_text(
+                    "As many units as fit, with edging to fill the rest of the drawer",
+                );
+                if self.fit_drawer {
+                    drawer_boxes(ui, &mut self.drawer);
                 }
-                ui.label("units");
             });
         }
         section(ui, "Details", |ui| {
@@ -421,10 +431,59 @@ impl App {
         }
     }
 
+    /// The boxes for the size in units. A drawer decides what is in them.
+    fn show_sizes(&mut self, ui: &mut egui::Ui) {
+        let is_free = self.drawer_to_fit().is_none();
+        let mut units = self.units;
+        BaseplateUnits {
+            length: units.length,
+            width: units.width,
+        } = self.baseplate_units().0;
+        let sizes = self.sizes(&mut units);
+        let row = ui.add_enabled_ui(is_free, |ui| {
+            if is_sidebar(ui) {
+                size_card(ui, sizes);
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (i, (name, value, range)) in sizes.into_iter().enumerate() {
+                    if i > 0 {
+                        ui.label("×");
+                    }
+                    field(ui, name, |ui| {
+                        // Just wide enough for the largest size.
+                        stepper(ui, name, value, range, egui::vec2(72.0, 20.0))
+                    });
+                }
+                ui.label("units");
+            });
+        });
+        row.response
+            .on_disabled_hover_text("As many as fit in the drawer");
+        // The choice comes back once there is no drawer to fit.
+        if is_free {
+            self.units = units;
+        }
+    }
+
+    /// The drawer that decides the size, if any.
+    fn drawer_to_fit(&self) -> Option<Drawer> {
+        (self.kind == Kind::Baseplate && self.fit_drawer).then_some(self.drawer)
+    }
+
+    /// The length and width in units, and any edging.
+    fn baseplate_units(&self) -> (BaseplateUnits, Edging) {
+        let chosen = BaseplateUnits {
+            length: self.units.length,
+            width: self.units.width,
+        };
+        self.drawer_to_fit()
+            .map_or((chosen, Edging::NONE), |drawer| drawer.fill(MOST))
+    }
+
     /// The sizes that this kind of part has.
-    fn sizes(&mut self) -> Vec<Size<'_>> {
+    fn sizes<'a>(&self, units: &'a mut BinUnits) -> Vec<Size<'a>> {
         let (min, max) = (BinUnits::MIN, MAX_UNITS);
-        let units = &mut self.units;
         let mut sizes = vec![
             ("Length", &mut units.length, min.length..=max.length),
             ("Width", &mut units.width, min.width..=max.width),
@@ -465,10 +524,11 @@ impl App {
     }
 
     /// Whether a part can be saved or sent. Only one file dialog can be open at a
-    /// time, and a label needs its font.
+    /// time, a label needs its font, and a baseplate has to fit in its drawer.
     fn is_free(&self) -> bool {
         let is_waiting = self.kind == Kind::Bin && self.label.is_waiting_for_font();
-        self.busy.is_none() && !self.shadow.is_loading() && !is_waiting
+        let is_too_large = self.drawer_to_fit().and_then(why_too_small).is_some();
+        self.busy.is_none() && !self.shadow.is_loading() && !is_waiting && !is_too_large
     }
 
     /// The buttons for saving and sending, as wide as the sidebar.
@@ -630,6 +690,13 @@ impl App {
         if let Part::Bin(options) = part {
             self.label.show_size_used(ui, options);
         }
+        if let Some(drawer) = self.drawer_to_fit() {
+            if let Some(message) = why_too_small(drawer) {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            } else if let Some(message) = too_large_note(drawer) {
+                ui.label(message);
+            }
+        }
     }
 
     /// Everything else there is to say, which can take up several lines.
@@ -738,14 +805,15 @@ impl App {
                 self.shadow_lip,
                 self.magnet_holes.then_some(self.magnet),
             )),
-            Kind::Baseplate => Part::Baseplate(BaseplateOptions {
-                units: BaseplateUnits {
-                    length: self.units.length,
-                    width: self.units.width,
-                },
-                magnet: self.magnet_holes.then_some(self.magnet),
-                screw: self.screw_holes.then_some(self.screw),
-            }),
+            Kind::Baseplate => {
+                let (units, edging) = self.baseplate_units();
+                Part::Baseplate(BaseplateOptions {
+                    units,
+                    edging,
+                    magnet: self.magnet_holes.then_some(self.magnet),
+                    screw: self.screw_holes.then_some(self.screw),
+                })
+            }
         }
     }
 
@@ -857,8 +925,7 @@ pub fn screw_boxes(ui: &mut egui::Ui, screw: &mut Screw) {
 
 /// The outside size to the nearest hundredth, without zeros on the end.
 fn size_text(part: &Part) -> String {
-    let size = part.outside_size();
-    let [length, width, height] = size.map(|x| (x * 100.0).round() / 100.0);
+    let [length, width, height] = part.outside_size().map(hundredths);
     format!("{length} × {width} × {height} mm")
 }
 
@@ -1023,21 +1090,39 @@ mod tests {
 
     #[test]
     fn the_weight_has_space_beside_the_largest_size() {
-        let app = App {
+        let bin = App {
             units: MAX_UNITS,
             ..App::default()
         };
-        let mut harness = harness(app);
-        for window in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
-            harness.set_size(window);
-            harness.run();
-            let size = harness.get_by_label_contains("965.5 × 965.5").rect();
-            let weight = harness.get_by_label_contains("about ").rect();
-            let settings = harness.get_by_label("Settings").rect();
-            assert!(size.right() < weight.left(), "{size:?} {weight:?}");
-            // The longest weight is a little wider than while it is worked out.
-            assert!(weight.right() + 20.0 < settings.left(), "{weight:?}");
-            assert_eq!(size.height(), weight.height());
+        // A drawer makes a longer one, with the highest floor.
+        let mut baseplate = App {
+            kind: Kind::Baseplate,
+            fit_drawer: true,
+            screw_holes: true,
+            ..App::default()
+        };
+        (baseplate.drawer.length, baseplate.drawer.width) = (1008.99, 1008.99);
+        (baseplate.screw.diameter, baseplate.screw.head_diameter) = (2.0, 12.0);
+        for (app, text) in [(bin, "965.5 × 965.5"), (baseplate, "1007.99 × 1007.99")] {
+            let mut harness = harness(app);
+            for (window, button) in [
+                (SMALLEST_WINDOW, "Settings"),
+                (SIDEBAR_FROM + egui::Vec2::splat(16.0), "Reset view"),
+                (egui::vec2(1030.0, 700.0), "Reset view"),
+            ] {
+                harness.set_size(window);
+                harness.run();
+                let size = harness.get_by_label_contains(text).rect();
+                let weight = harness.get_by_label_contains("about ").rect();
+                let button = harness.get_by_label(button).rect();
+                assert!(size.right() < weight.left(), "{size:?} {weight:?}");
+                // The longest weight is a little wider than while it is worked out.
+                assert!(
+                    weight.right() + 20.0 < button.left(),
+                    "{weight:?} {button:?}"
+                );
+                assert_eq!(size.height(), weight.height());
+            }
         }
     }
 
@@ -1057,6 +1142,142 @@ mod tests {
         harness.get_by_label("Hollow bin").click();
         harness.run();
         harness.get_by_label("Size: 125.5 × 83.5 × 24.55 mm");
+    }
+
+    /// A baseplate that fits a drawer of this size.
+    fn drawer(length: f64, width: f64) -> Harness<'static, App> {
+        let mut app = App {
+            kind: Kind::Baseplate,
+            fit_drawer: true,
+            ..App::default()
+        };
+        (app.drawer.length, app.drawer.width) = (length, width);
+        harness(app)
+    }
+
+    #[test]
+    fn a_baseplate_can_fit_a_drawer() {
+        let mut harness = harness(App::default());
+        assert!(harness.query_by_label("Fit to drawer").is_none());
+        type_units(&mut harness, "Length", "2");
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        assert!(harness.query_by_label("Drawer length").is_none());
+        harness.get_by_label("Fit to drawer").click();
+        harness.run();
+        type_units(&mut harness, "Drawer length", "299.5");
+        type_units(&mut harness, "Drawer width", "200");
+        harness.get_by_label("Size: 298.5 × 199 × 5 mm");
+        let stem = "baseplate-7x4-298.5x199mm";
+        assert_eq!(harness.state().part().file_stem(), stem);
+
+        // The number of units is shown, but only the drawer changes it.
+        let role = egui::accesskit::Role::SpinButton;
+        for (name, units) in [("Length", "7"), ("Width", "4")] {
+            let number = harness.get_by_role_and_label(role, name);
+            assert_eq!(number.value().as_deref(), Some(units));
+            assert!(number.accesskit_node().is_disabled());
+        }
+
+        let edging = |harness: &Harness<'_, App>| match harness.state().part() {
+            Part::Baseplate(options) => options.edging,
+            _ => panic!("expected a baseplate"),
+        };
+        let both = Edging {
+            left: 2.25,
+            right: 2.25,
+            front: 15.5,
+            back: 15.5,
+        };
+        assert_eq!(edging(&harness), both);
+        for (list, side) in [("Length edging", "Left"), ("Width edging", "Back")] {
+            let role = egui::accesskit::Role::ComboBox;
+            harness.get_by_role_and_label(role, list).click();
+            harness.run();
+            harness.get_by_label(side).click();
+            harness.run();
+        }
+        let one_side = Edging {
+            left: 4.5,
+            right: 0.0,
+            front: 0.0,
+            back: 31.0,
+        };
+        assert_eq!(edging(&harness), one_side);
+        harness.get_by_label("Size: 298.5 × 199 × 5 mm");
+        type_units(&mut harness, "Space to leave", "0");
+        harness.get_by_label("Size: 299.5 × 200 × 5 mm");
+
+        // The units that were chosen come back, and bins never use the drawer.
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        harness.get_by_label("Size: 83.5 × 41.5 × 24.55 mm");
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        harness.get_by_label("Fit to drawer").click();
+        harness.run();
+        harness.get_by_label("Size: 84 × 42 × 5 mm");
+        assert_eq!(harness.state().part().file_stem(), "baseplate-2x1");
+    }
+
+    #[test]
+    fn a_baseplate_for_a_drawer_that_is_too_small_cannot_be_saved() {
+        let message = "The drawer has to be at least 43 mm each way for one unit.";
+        for (length, width, is_too_small) in [
+            (42.99, 300.0, true),
+            (300.0, 10.0, true),
+            (43.0, 43.0, false),
+        ] {
+            let harness = drawer(length, width);
+            assert_eq!(harness.query_by_label(message).is_some(), is_too_small);
+            for name in ["Send to slicer", "Save STL…", "Save 3MF…"] {
+                let button = harness.get_by_label(name);
+                assert_eq!(button.accesskit_node().is_disabled(), is_too_small);
+            }
+        }
+        // It does not hold up other parts.
+        let mut harness = drawer(10.0, 10.0);
+        harness.get_by_label("Hollow bin").click();
+        harness.run();
+        assert!(harness.query_by_label(message).is_none());
+        let button = harness.get_by_label("Save STL…");
+        assert!(!button.accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn a_drawer_larger_than_any_baseplate_is_pointed_out() {
+        for (length, width, size, direction) in [
+            (1008.99, 100.0, "1007.99 × 99", None),
+            (1009.0, 100.0, "966 × 99", Some("length")),
+            (100.0, 2000.0, "99 × 966", Some("width")),
+            (2000.0, 2000.0, "966 × 966", Some("length or width")),
+        ] {
+            let harness = drawer(length, width);
+            harness.get_by_label(&format!("Size: {size} × 5 mm"));
+            let note = harness.query_by_label_contains("23 units is the most");
+            let note = note.and_then(|node| node.value());
+            let expected = direction.map(|direction| {
+                format!("23 units is the most, which does not fill the {direction}.")
+            });
+            assert_eq!(note, expected);
+            let button = harness.get_by_label("Save STL…");
+            assert!(!button.accesskit_node().is_disabled());
+        }
+    }
+
+    #[test]
+    fn messages_about_a_drawer_fit_in_one_line() {
+        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            for (length, text) in [(10.0, "at least 43 mm"), (2000.0, "is the most")] {
+                let mut harness = drawer(length, length);
+                harness.set_size(size);
+                harness.run();
+                let rect = harness.get_by_label_contains(text).rect();
+                assert!(rect.height() < 20.0, "{rect:?}");
+                assert!(rect.bottom() <= size.y - 8.0, "{rect:?}");
+                assert!(rect.top() >= harness.get_by_label("Save STL…").rect().bottom());
+            }
+        }
     }
 
     #[test]
@@ -1904,6 +2125,7 @@ mod tests {
         bin.label.show_all_for_test();
         let baseplate = App {
             kind: Kind::Baseplate,
+            fit_drawer: true,
             magnet_holes: true,
             screw_holes: true,
             ..App::default()
@@ -2001,11 +2223,6 @@ mod tests {
             assert!(preview.height() >= 110.0, "{last} {preview:?}");
             assert!(window.contains_rect(preview), "{last} {preview:?}");
 
-            if last == "Head diameter" {
-                // A baseplate has few enough controls for even this window.
-                assert_eq!(scroll_bar(&harness), None);
-                continue;
-            }
             let bar = scroll_bar(&harness).expect(last);
             assert!(bar.top() >= before[0].bottom(), "{last} {bar:?}");
             assert!(bar.bottom() <= before[1].top(), "{last} {bar:?}");
@@ -2026,15 +2243,19 @@ mod tests {
         for (mut harness, last) in with_every_control() {
             harness.set_size(SMALLEST_WINDOW);
             harness.run();
-            let Some(bar) = scroll_bar(&harness) else {
-                continue;
+            let bar = scroll_bar(&harness).expect(last);
+            // The drawer decides the length of a baseplate.
+            let first = if last == "Head diameter" {
+                "Fit to drawer"
+            } else {
+                "Length"
             };
             for (name, modifiers) in [
                 (last, egui::Modifiers::NONE),
-                ("Length", egui::Modifiers::SHIFT),
+                (first, egui::Modifiers::SHIFT),
                 // Round past the first control and the preview.
                 (last, egui::Modifiers::SHIFT),
-                ("Length", egui::Modifiers::NONE),
+                (first, egui::Modifiers::NONE),
             ] {
                 press_tab_until(&mut harness, name, modifiers);
                 let rect = control(&harness, name);
@@ -2045,7 +2266,7 @@ mod tests {
             }
             // Scrolling away does not go back to it.
             drag_scroll_bar(&mut harness, true);
-            assert!(control(&harness, "Length").bottom() <= bar.top());
+            assert!(control(&harness, first).top() < bar.top(), "{last}");
         }
     }
 
@@ -2091,7 +2312,8 @@ mod tests {
         }
         for (page, last) in [
             ("General", "Window height"),
-            ("Bins and baseplates", "Head diameter"),
+            ("Bins", "Magnet thickness"),
+            ("Baseplates", "Head diameter"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {
@@ -2810,7 +3032,7 @@ mod tests {
         harness.set_size(SMALLEST_WINDOW);
         for (page, last) in [
             ("General", "Window height"),
-            ("Bins and baseplates", "Head diameter"),
+            ("Bins", "Magnet thickness"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {

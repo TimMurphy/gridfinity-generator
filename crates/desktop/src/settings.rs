@@ -7,12 +7,13 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use gridfinity::{
-    BinUnits, Magnet, NARROWEST_FINGER_SCOOP, Paper, SHALLOWEST_POCKET, SHALLOWEST_TEXT,
-    SMALLEST_SCOOP, Screw, Side, TabPosition, TextStyle, deepest_pocket, deepest_text,
-    largest_scoop,
+    BinUnits, Drawer, LengthEdging, Magnet, NARROWEST_FINGER_SCOOP, Paper, SHALLOWEST_POCKET,
+    SHALLOWEST_TEXT, SMALLEST_SCOOP, Screw, Side, TabPosition, TextStyle, WidthEdging,
+    deepest_pocket, deepest_text, largest_scoop,
 };
 
 use crate::app::{Kind, MAX_UNITS};
+use crate::drawer::{DRAWERS, SPACES};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
 use crate::new_version::VersionCheck;
 use crate::part::{Colours, colour_code, read_colour};
@@ -55,6 +56,8 @@ pub struct Settings {
     pub scoop_radius: f64,
     pub magnet_holes: bool,
     pub magnet: Magnet,
+    pub fit_drawer: bool,
+    pub drawer: Drawer,
     pub screw_holes: bool,
     pub screw: Screw,
     pub label: LabelChoices,
@@ -88,6 +91,14 @@ impl Default for Settings {
             scoop_radius: 10.0,
             magnet_holes: false,
             magnet: Magnet::STANDARD,
+            fit_drawer: false,
+            drawer: Drawer {
+                length: 200.0,
+                width: 150.0,
+                space: 1.0,
+                length_edging: LengthEdging::Both,
+                width_edging: WidthEdging::Both,
+            },
             screw_holes: false,
             screw: Screw::STANDARD,
             label: LabelChoices::default(),
@@ -148,6 +159,16 @@ named!(Side {
     Front: "front",
     Left: "left",
     Right: "right"
+});
+named!(LengthEdging {
+    Both: "both",
+    Left: "left",
+    Right: "right"
+});
+named!(WidthEdging {
+    Both: "both",
+    Front: "front",
+    Back: "back"
 });
 named!(TabPosition {
     Recessed: "recessed",
@@ -271,6 +292,15 @@ impl Settings {
                     diameter: magnet_diameter,
                     thickness,
                 },
+            fit_drawer,
+            drawer:
+                Drawer {
+                    length: drawer_length,
+                    width: drawer_width,
+                    space,
+                    length_edging,
+                    width_edging,
+                },
             screw_holes,
             screw:
                 Screw {
@@ -334,6 +364,12 @@ impl Settings {
             Number(magnet_diameter, Magnet::DIAMETERS),
         );
         visit("magnet thickness", Number(thickness, Magnet::THICKNESSES));
+        visit("fit to drawer", Switch(fit_drawer));
+        visit("drawer length", Number(drawer_length, DRAWERS));
+        visit("drawer width", Number(drawer_width, DRAWERS));
+        visit("drawer space", Number(space, SPACES));
+        visit("drawer length edging", Name(length_edging));
+        visit("drawer width edging", Name(width_edging));
         visit("screw holes", Switch(screw_holes));
         visit("screw diameter", Number(screw_diameter, Screw::DIAMETERS));
         visit(
@@ -465,6 +501,7 @@ pub mod tests {
                 let others = [
                     "baseplate",
                     "left",
+                    "front",
                     "top aligned",
                     "engraved",
                     "Letter",
