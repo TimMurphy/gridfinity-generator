@@ -41,8 +41,9 @@ pub const MAX_UNITS: BinUnits = BinUnits {
     height: (1000.0 / UNIT_HEIGHT) as u32,
 };
 
-/// The smallest window, inside its margins, that has the controls in a sidebar.
-const SIDEBAR_FROM: egui::Vec2 = egui::vec2(900.0, 640.0);
+/// The narrowest window, inside its margins, that has the controls in a sidebar. This
+/// leaves just enough width for the preview.
+const SIDEBAR_FROM: f32 = 640.0;
 /// The smallest window. The controls scroll in this, so that there is still space for
 /// the preview.
 pub const SMALLEST_WINDOW: egui::Vec2 = egui::vec2(480.0, 400.0);
@@ -549,8 +550,8 @@ impl App {
     /// Shows everything that is not in front of the rest of the window.
     fn show_window(&mut self, ui: &mut egui::Ui) {
         let space = ui.available_rect_before_wrap();
-        // The sidebar has space for every control from this height, without scrolling.
-        if space.width() < SIDEBAR_FROM.x || space.height() < SIDEBAR_FROM.y {
+        // The sidebar scrolls in a low window, so only the width matters.
+        if space.width() < SIDEBAR_FROM {
             self.show_kinds(ui);
             let height = ui.available_height() - Self::height_below(ui);
             scrolling(ui, "controls", height, |ui| self.show_controls(ui));
@@ -606,16 +607,15 @@ impl App {
         let main = main.with_min_x(main.left() + 12.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             theme::make_roomy(ui);
-            // The longest size only has space beside the buttons in small text.
-            let height = if ui.available_width() < 600.0 {
-                14.0
-            } else {
-                18.0
-            };
+            // The longest size only has space beside the buttons in small text, and in a
+            // narrow window it goes below them.
+            let width = ui.available_width();
+            let is_narrow = width < 480.0;
+            let height = if width < 600.0 { 14.0 } else { 18.0 };
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(size_text(&part)).size(height))
-                    .on_hover_text("Outside length, width and height");
-                self.show_weight(ui, &part, egui::FontId::proportional(height));
+                if !is_narrow {
+                    self.show_size(ui, &part, height);
+                }
                 let end = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
@@ -623,6 +623,9 @@ impl App {
                     self.reset_button(ui);
                 });
             });
+            if is_narrow {
+                ui.horizontal_wrapped(|ui| self.show_size(ui, &part, height));
+            }
             self.show_messages(ui, &part);
             self.show_part(ui, &part);
         });
@@ -1039,6 +1042,13 @@ impl App {
         }
     }
 
+    /// The size and weight of the part, in text of this height.
+    fn show_size(&mut self, ui: &mut egui::Ui, part: &Part, height: f32) {
+        ui.label(egui::RichText::new(size_text(part)).size(height))
+            .on_hover_text("Outside length, width and height");
+        self.show_weight(ui, part, egui::FontId::proportional(height));
+    }
+
     /// Shows roughly how much filament the part needs, once that has been worked out.
     fn show_weight(&mut self, ui: &mut egui::Ui, part: &Part, font: egui::FontId) {
         let Settings {
@@ -1386,18 +1396,26 @@ mod tests {
 
     /// The smallest window without its margins.
     const SMALLEST: egui::Vec2 = egui::vec2(SMALLEST_WINDOW.x - 16.0, SMALLEST_WINDOW.y - 16.0);
+    /// The smallest window, inside its margins, with every control in the sidebar in
+    /// view without scrolling.
+    const ROOMY: egui::Vec2 = egui::vec2(900.0, 640.0);
+    /// A window that is too narrow for the sidebar, which most tests use.
+    const IN_LINES: egui::Vec2 = egui::vec2(600.0, 600.0);
     /// A window as low as it can be without anything having to scroll.
     const NO_SCROLLING: egui::Vec2 = egui::vec2(480.0, 508.0);
 
     fn harness(app: App) -> Harness<'static, App> {
         // The preview repaints until its model is built, however long that takes.
-        Harness::builder().with_max_steps(100_000).build_ui_state(
-            |ui, app: &mut App| {
-                theme::apply(ui.ctx());
-                app.show(ui);
-            },
-            app,
-        )
+        Harness::builder()
+            .with_size(IN_LINES)
+            .with_max_steps(100_000)
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    theme::apply(ui.ctx());
+                    app.show(ui);
+                },
+                app,
+            )
     }
 
     /// Clicks a box, replaces its number and presses Enter.
@@ -1441,7 +1459,7 @@ mod tests {
 
     #[test]
     fn the_weight_goes_with_the_part_and_the_settings() {
-        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
             let mut harness = harness(App::default());
             harness.set_size(size);
             // PrusaSlicer needs 10.9 g for this bin with 15% infill, and its volume is
@@ -1496,7 +1514,7 @@ mod tests {
             let mut harness = harness(app);
             for (window, button) in [
                 (SMALLEST_WINDOW, "Settings"),
-                (SIDEBAR_FROM + egui::Vec2::splat(16.0), "Reset view"),
+                (ROOMY + egui::Vec2::splat(16.0), "Reset view"),
                 (egui::vec2(1030.0, 700.0), "Reset view"),
             ] {
                 harness.set_size(window);
@@ -1656,7 +1674,7 @@ mod tests {
 
     #[test]
     fn messages_about_a_drawer_fit_in_one_line() {
-        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
             for (length, text) in [(10.0, "at least 43 mm"), (2000.0, "is the most")] {
                 let mut harness = drawer(length, length);
                 harness.set_size(size);
@@ -1809,7 +1827,7 @@ mod tests {
                 length,
                 width: 60.55,
             };
-            for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
                 harness.set_size(size);
                 harness.run();
                 let drawer = harness.get_by_label_contains("is the most").rect();
@@ -2635,13 +2653,13 @@ mod tests {
             };
             // With a margin all round.
             const MARGIN: f32 = 8.0;
-            harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(2.0 * MARGIN));
+            harness.set_size(ROOMY + egui::Vec2::splat(2.0 * MARGIN));
             harness.run();
             // The names of the sizes are only this long in a sidebar.
             harness.get_by_label("Length in units");
             let lowest = harness.query_all_by_label(last).map(|node| node.rect());
             let lowest = lowest.reduce(|a, b| a.union(b)).unwrap();
-            let bottom = MARGIN + SIDEBAR_FROM.y;
+            let bottom = MARGIN + ROOMY.y;
             let send = harness.get_by_label("Send to slicer").rect();
             let gap = send.top() - lowest.bottom();
             assert!((4.0..=20.0).contains(&gap), "{last} {gap}");
@@ -2748,7 +2766,7 @@ mod tests {
         for (mut harness, last) in with_every_control() {
             for size in [
                 NO_SCROLLING,
-                SIDEBAR_FROM + egui::Vec2::splat(16.0),
+                ROOMY + egui::Vec2::splat(16.0),
                 egui::vec2(1600.0, 1000.0),
             ] {
                 harness.set_size(size);
@@ -2825,7 +2843,7 @@ mod tests {
     #[test]
     fn the_sidebar_scrolls_with_large_text() {
         let [(mut harness, last), ..] = with_every_control();
-        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.set_size(ROOMY + egui::Vec2::splat(16.0));
         harness.ctx.all_styles_mut(|style| {
             for font in style.text_styles.values_mut() {
                 font.size *= 1.4;
@@ -2841,7 +2859,7 @@ mod tests {
         assert!(rect.bottom() <= bar.bottom(), "{rect:?} {bar:?}");
         assert_eq!(harness.get_by_label("Send to slicer").rect(), send);
         let save = harness.get_by_label("Save STL…").rect();
-        assert!(save.bottom() <= 8.0 + SIDEBAR_FROM.y, "{save:?}");
+        assert!(save.bottom() <= 8.0 + ROOMY.y, "{save:?}");
     }
 
     #[test]
@@ -2919,7 +2937,7 @@ mod tests {
         app.label.choices.text = "M3 bolts, 10 mm".to_owned();
         app.label.choices.size = 12.0;
         app.splits.bin = true;
-        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
             harness.set_size(size);
             harness.run();
             let save = harness.get_by_label("Save STL…").rect();
@@ -3039,13 +3057,54 @@ mod tests {
     }
 
     #[test]
+    fn smaller_windows_keep_the_sidebar() {
+        let narrowest = SIDEBAR_FROM + 16.0;
+        for (mut harness, last) in with_every_control() {
+            harness.state_mut().units = MAX_UNITS;
+            harness.set_size(ROOMY + egui::Vec2::splat(16.0));
+            harness.run();
+            let names = ["Hollow bin", "Undo", "Redo"];
+            let places = |harness: &Harness<'_, App>| names.map(|name| control(harness, name));
+            let before = places(&harness);
+            let send = control(&harness, "Send to slicer");
+            for size in [
+                egui::vec2(800.0, 600.0),
+                egui::vec2(narrowest, 600.0),
+                egui::vec2(narrowest, SMALLEST_WINDOW.y),
+            ] {
+                harness.set_size(size);
+                harness.run();
+                assert_eq!(places(&harness), before, "{last} {size}");
+                let new_send = control(&harness, "Send to slicer");
+                // Rounded to a different fraction of a point.
+                assert!((new_send.left() - send.left()).abs() < 0.1);
+                assert!((new_send.right() - send.right()).abs() < 0.1);
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(8.0);
+                for name in ["Save STL…", "Project"] {
+                    let rect = control(&harness, name);
+                    assert!(window.contains_rect(rect), "{last} {size} {name} {rect:?}");
+                }
+                let main = window.with_min_x(8.0 + SIDEBAR_WIDTH);
+                for name in ["Reset view", "Settings", "Help", "3D preview"] {
+                    let rect = control(&harness, name);
+                    assert!(main.contains_rect(rect), "{last} {size} {name} {rect:?}");
+                }
+                let weight = harness.get_by_label_contains("about ").rect();
+                assert!(main.contains_rect(weight), "{last} {size} {weight:?}");
+                let preview = control(&harness, "3D preview");
+                assert!(preview.height() >= 110.0, "{last} {size} {preview:?}");
+            }
+        }
+    }
+
+    #[test]
     fn long_messages_stay_beside_the_sidebar() {
         let message = format!("Could not save /{}bin.stl", "long folder name/".repeat(12));
         let mut harness = harness(App {
             outcome: Some(Err(message.clone())),
             ..App::default()
         });
-        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.set_size(ROOMY + egui::Vec2::splat(16.0));
         harness.run();
         let rect = harness.get_by_label(&message).rect();
         assert!(
@@ -3060,7 +3119,7 @@ mod tests {
         };
         app.shadow.set_error(Some(message.clone()));
         let mut harness = self::harness(app);
-        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.set_size(ROOMY + egui::Vec2::splat(16.0));
         harness.run();
         let photo = harness.get_by_label(&message).rect();
         assert!(photo.left() >= SIDEBAR_WIDTH, "{photo:?}");
@@ -3633,7 +3692,7 @@ mod tests {
 
     #[test]
     fn the_list_of_colours_fits_in_the_window() {
-        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
             for (page, name) in [
                 (None, "Colour"),
                 (None, "Text colour"),
@@ -4243,7 +4302,7 @@ mod tests {
 
     #[test]
     fn the_buttons_for_undo_fit_beside_the_others() {
-        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
             let mut harness = harness(App::default());
             harness.set_size(size);
             harness.run();
@@ -4264,14 +4323,17 @@ mod tests {
 
     /// The app as `eframe` runs it, which can be closed.
     fn closable(app: App) -> Harness<'static, App> {
-        Harness::builder().with_max_steps(100_000).build_ui_state(
-            |ui, app: &mut App| {
-                theme::apply(ui.ctx());
-                app.check_close(ui.ctx());
-                app.show(ui);
-            },
-            app,
-        )
+        Harness::builder()
+            .with_size(IN_LINES)
+            .with_max_steps(100_000)
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    theme::apply(ui.ctx());
+                    app.check_close(ui.ctx());
+                    app.show(ui);
+                },
+                app,
+            )
     }
 
     /// Runs one frame, and returns whether the app would close after it.
