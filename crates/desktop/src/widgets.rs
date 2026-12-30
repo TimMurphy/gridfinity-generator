@@ -318,6 +318,19 @@ pub fn stepper(
     row.inner
 }
 
+/// A box for a number that shows at most this many decimals. The number only changes if
+/// that shows, as going through the box would round it otherwise.
+pub fn number_box(value: &mut f64, decimals: usize) -> egui::DragValue<'_> {
+    let shown = move |value: f64| format!("{value:.decimals$}");
+    let get_set = move |new: Option<f64>| {
+        *value = new
+            .filter(|&new| shown(new) != shown(*value))
+            .unwrap_or(*value);
+        *value
+    };
+    egui::DragValue::from_get_set(get_set).max_decimals(decimals)
+}
+
 /// A square button with a sign on it. Returns true if it was clicked.
 fn step_button(ui: &mut Ui, sign: &str, name: &str, is_enabled: bool, size: f32) -> bool {
     let button = egui::Button::new(sign).min_size(egui::Vec2::splat(size));

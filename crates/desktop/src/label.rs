@@ -9,7 +9,7 @@ use gridfinity::{
 };
 
 use crate::fonts::Fonts;
-use crate::widgets::{choices, colour_box, field, is_sidebar, toggles, wide_field};
+use crate::widgets::{choices, colour_box, field, is_sidebar, number_box, toggles, wide_field};
 
 /// The sizes of text offered, in millimetres. The largest is about as much as fits.
 pub const TEXT_SIZES: RangeInclusive<f64> = 1.0..=12.0;
@@ -315,10 +315,9 @@ pub fn style_buttons(ui: &mut egui::Ui, label: &mut LabelChoices) {
 }
 
 pub fn size_box(ui: &mut egui::Ui, size: &mut f64) {
-    let number = egui::DragValue::new(size)
+    let number = number_box(size, 1)
         .range(TEXT_SIZES)
         .speed(0.05)
-        .max_decimals(1)
         .suffix(" mm");
     field(ui, "Size", |ui| ui.add(number)).on_hover_text("Height of capital letters");
 }
@@ -327,10 +326,9 @@ pub fn size_box(ui: &mut egui::Ui, size: &mut f64) {
 /// until it is changed, as another style or position must not lose it.
 pub fn depth_box(ui: &mut egui::Ui, name: &str, chosen: &mut f64, deepest: f64) -> egui::Response {
     let mut depth = chosen.min(deepest);
-    let number = egui::DragValue::new(&mut depth)
+    let number = number_box(&mut depth, 2)
         .range(SHALLOWEST_TEXT..=deepest)
         .speed(0.01)
-        .max_decimals(2)
         .suffix(" mm");
     let response = field(ui, name, |ui| ui.add(number));
     if response.changed() {

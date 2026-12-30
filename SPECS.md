@@ -47,7 +47,7 @@ There will not be a command-line version.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
 - Ctrl+S, or Command+S on a Mac, does the same as **Save STL**. It does nothing while that button is disabled, or while the help or the settings cover it.
-- Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available. The message that a part was saved or sent goes away when the part changes. If it was changed before the save finished, the message says so. Errors stay until the next save.
+- Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available. The message that a part was saved or sent goes away when the part changes, also by undoing. If it was changed before the save finished, the message says so. Errors stay until the next save.
 
 ### Label controls
 
@@ -84,8 +84,21 @@ There will not be a command-line version.
 - Pointing at a circle or square says what it does.
 - Changing the length makes the whole shape larger or smaller. This corrects thick items, whose tops are nearer to the camera and so look larger than they are.
 - An item that does not fit in the box is shown in red with a warning. The part outside is left out.
-- **Delete all items** empties the box. **Undo delete** puts back what was deleted last, whether that was one item or all of them.
+- **Delete all items** empties the box. [Undo](#undo-and-redo) puts back what was deleted, whether that was one item or all of them.
 - Items are not kept when the app closes.
+
+### Undo and redo
+
+- **Undo** and **Redo** buttons go through the changes to the part. They are beside the kinds of part in the sidebar, and after **Reset view** in a small window. A button is disabled when there is nothing to undo or redo.
+- The keys are Ctrl+Z to undo, and Ctrl+Shift+Z or Ctrl+Y to redo. On a Mac they use Command instead of Ctrl. Holding them down repeats them.
+- Every change to the part counts: its kind, size, options, label and colours, and everything about the items in a shadow box. Switching the kind of part is a change of its own, so what is undone is always on show.
+- Settings, the view and which item is selected do not count. **Use now** in the settings does change the part, as one change.
+- A whole drag is one change, in the plan or on a number box. So is all typing in one box until it is left or something is undone, and adding the items from a photo, even if that made the box larger. Whatever ends up as it was before is not a change.
+- Values that the app adjusts by itself, such as a scoop held back by a low bin, are not changes. Neither is going through the boxes with Tab, as a box only changes a number if what it shows is different.
+- A new change clears what could be redone. The last 200 changes are kept until the app closes. They share the outlines of items, so they take little memory.
+- Undoing a change to an item selects it. Undoing its deletion selects it again as well.
+- While typing in a box, the keys undo changes to the part instead of single letters. If a number box is empty, or what is in it did not change the part, undo first puts its number back. Boxes in the settings, and in lists such as the fonts, keep the undo of their own text.
+- The keys do nothing during a drag, or while a list, the help, the settings or the question about new versions is open. Undo and redo are off while a photo is being checked, as it covers the items. They work again once it is added or cancelled.
 
 ### Filament needed
 

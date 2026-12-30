@@ -14,6 +14,7 @@ use crate::bed::{pieces_note, split_switch};
 use crate::dialog;
 use crate::drawer::{MOST, drawer_boxes, too_large_note, why_too_small};
 use crate::help::{Help, Topic};
+use crate::history::{History, Way, take_keys};
 use crate::label::LabelForm;
 use crate::new_version::{NewVersion, VersionCheck};
 use crate::part::{Colours, Part, hundredths};
@@ -24,10 +25,11 @@ use crate::settings::Settings;
 use crate::settings_dialog::{Action, SettingsDialog};
 use crate::shadow::ShadowForm;
 use crate::slicer;
+use crate::snapshot::Snapshot;
 use crate::theme;
 use crate::widgets::{
-    choices, colour_box, field, is_pressed_once, is_sidebar, main_button, scrolling, section,
-    sidebar, stepper, switch, window_message,
+    choices, colour_box, field, is_pressed_once, is_sidebar, main_button, number_box, scrolling,
+    section, sidebar, stepper, switch, window_message,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -47,6 +49,8 @@ const SIDEBAR_WIDTH: f32 = 400.0;
 /// Heights of the buttons under the sidebar.
 const SEND_HEIGHT: f32 = 32.0;
 const SAVE_HEIGHT: f32 = 28.0;
+/// Width of the buttons for undo and redo beside the kinds.
+const UNDO_WIDTH: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -100,6 +104,9 @@ pub struct App {
     shadow_lip: bool,
     shadow: ShadowForm,
     colours: Colours,
+    history: History,
+    /// The button for undo or redo that was clicked in the last frame.
+    clicked_way: Option<Way>,
     preview: Preview,
     help: Help,
     /// What the controls start as.
@@ -151,6 +158,8 @@ impl App {
             shadow_lip: settings.shadow_lip,
             shadow: ShadowForm::default(),
             colours: settings.colours,
+            history: History::default(),
+            clicked_way: None,
             preview: Preview::default(),
             help: Help::default(),
             saved_settings: Some(settings.clone()),
@@ -200,26 +209,120 @@ impl App {
     /// Changes the controls to the settings. Items stay.
     fn use_settings(&mut self) {
         let settings = self.settings.clone();
-        self.kind = settings.kind;
-        self.units = settings.units;
-        self.colours = settings.colours;
-        self.stacking_lip = settings.stacking_lip;
-        self.label.tab = settings.label_tab;
-        self.scoop = settings.scoop;
-        self.scoop_radius = settings.scoop_radius;
-        self.magnet_holes = settings.magnet_holes;
-        self.magnet = settings.magnet;
-        self.fit_drawer = settings.fit_drawer;
-        self.drawer = settings.drawer;
-        self.screw_holes = settings.screw_holes;
-        self.screw = settings.screw;
-        self.is_split = settings.split;
-        self.label.choices = settings.label;
-        self.shadow_lip = settings.shadow_lip;
-        self.shadow.clearance = settings.clearance;
+        let items = self.shadow.items().to_vec();
+        self.restore(Snapshot::new(&settings, items), None);
         self.shadow.use_photo_settings(settings.photo);
         self.preview.set_start(settings.view);
         self.preview.reset_view();
+    }
+
+    /// Everything that makes up the part.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            kind: self.kind,
+            units: self.units,
+            colours: self.colours,
+            magnet_holes: self.magnet_holes,
+            magnet: self.magnet,
+            fit_drawer: self.fit_drawer,
+            drawer: self.drawer,
+            screw_holes: self.screw_holes,
+            screw: self.screw,
+            is_split: self.is_split,
+            stacking_lip: self.stacking_lip,
+            scoop: self.scoop,
+            scoop_radius: self.scoop_radius,
+            label_tab: self.label.tab,
+            label: self.label.choices.clone(),
+            shadow_lip: self.shadow_lip,
+            clearance: self.shadow.clearance,
+            items: self.shadow.items().to_vec(),
+        }
+    }
+
+    /// Changes the part to another one. `selected` is the item to select if it has other
+    /// items.
+    fn restore(&mut self, part: Snapshot, selected: Option<usize>) {
+        // Every field is named, so that a new one cannot be forgotten here.
+        let Snapshot {
+            kind,
+            units,
+            colours,
+            magnet_holes,
+            magnet,
+            fit_drawer,
+            drawer,
+            screw_holes,
+            screw,
+            is_split,
+            stacking_lip,
+            scoop,
+            scoop_radius,
+            label_tab,
+            label,
+            shadow_lip,
+            clearance,
+            items,
+        } = part;
+        self.kind = kind;
+        self.units = units;
+        self.colours = colours;
+        self.magnet_holes = magnet_holes;
+        self.magnet = magnet;
+        self.fit_drawer = fit_drawer;
+        self.drawer = drawer;
+        self.screw_holes = screw_holes;
+        self.screw = screw;
+        self.is_split = is_split;
+        self.stacking_lip = stacking_lip;
+        self.scoop = scoop;
+        self.scoop_radius = scoop_radius;
+        self.label.tab = label_tab;
+        self.label.choices = label;
+        self.shadow_lip = shadow_lip;
+        self.shadow.clearance = clearance;
+        self.shadow.replace_items(items, selected);
+    }
+
+    /// Whether there is something to undo or redo. A photo being checked covers the
+    /// items, so that nobody would see them change.
+    fn can_go(&self, way: Way) -> bool {
+        self.history.can_go(way) && !(self.kind == Kind::ShadowBox && self.shadow.has_photo())
+    }
+
+    fn go(&mut self, way: Way) {
+        if !self.can_go(way) {
+            return;
+        }
+        let Some(step) = self.history.go(way) else {
+            return;
+        };
+        if step.part.kind != self.kind {
+            self.shadow.set_error(None);
+        }
+        self.restore(step.part, step.selected);
+    }
+
+    /// Goes through the changes with the buttons, and with keys unless something covers
+    /// the controls.
+    fn check_undo(&mut self, ui: &egui::Ui) {
+        if let Some(way) = self.clicked_way.take() {
+            self.go(way);
+        }
+        let ctx = ui.ctx();
+        // A box in a list, such as the one to search fonts, keeps its own undo.
+        let is_covered = !ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
+            || egui::Popup::is_any_open(ctx);
+        if is_covered {
+            return;
+        }
+        for way in take_keys(ctx) {
+            // A drag would go on from another place.
+            let is_dragging = ctx.input(|i| i.pointer.any_down());
+            if !is_dragging && !(way == Way::Undo && self.history.drop_unused_text(ctx)) {
+                self.go(way);
+            }
+        }
     }
 
     /// The settings with everything that has a control in the window as it is now.
@@ -261,10 +364,17 @@ impl App {
             // A photo can be dropped on any part.
             self.kind = Kind::ShadowBox;
         }
+        self.check_undo(ui);
         self.check_drop(ui);
         self.help.show(ui.ctx(), self.help_topic());
         self.show_settings(ui.ctx());
+        self.show_window(ui);
+        let selected = self.shadow.selected();
+        self.history.watch(ui.ctx(), self.snapshot(), selected);
+    }
 
+    /// Shows everything that is not in front of the rest of the window.
+    fn show_window(&mut self, ui: &mut egui::Ui) {
         let space = ui.available_rect_before_wrap();
         // The sidebar has space for every control from this height, without scrolling.
         if space.width() < SIDEBAR_FROM.x || space.height() < SIDEBAR_FROM.y {
@@ -284,9 +394,12 @@ impl App {
             });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
+                // All of them only just fit in the smallest window.
+                ui.spacing_mut().item_spacing.x = 6.0;
                 self.save_buttons(ui);
                 self.send_button(ui, egui::Vec2::ZERO);
                 self.reset_button(ui);
+                self.undo_buttons(ui, egui::Vec2::ZERO);
             });
             self.show_size_message(ui, &part);
             self.show_messages(ui, &part);
@@ -393,11 +506,18 @@ impl App {
     }
 
     /// The buttons for the kind of part, which do not scroll with the other controls.
-    /// Without a sidebar, there is space beside them for the colour.
+    /// There is space beside them for undo and redo, or without a sidebar for the colour.
     fn show_kinds(&mut self, ui: &mut egui::Ui) {
         let last = self.kind;
         if is_sidebar(ui) {
-            choices(ui, &mut self.kind, &KINDS);
+            // With large text, these need more than one line.
+            ui.horizontal_wrapped(|ui| {
+                let undo = 2.0 * (UNDO_WIDTH + ui.spacing().item_spacing.x);
+                let height = ui.spacing().interact_size.y;
+                let size = egui::vec2(ui.available_width() - undo, height);
+                ui.allocate_ui(size, |ui| choices(ui, &mut self.kind, &KINDS));
+                self.undo_buttons(ui, egui::vec2(UNDO_WIDTH, 0.0));
+            });
         } else {
             ui.horizontal_wrapped(|ui| {
                 choices(ui, &mut self.kind, &KINDS);
@@ -602,6 +722,24 @@ impl App {
     fn send_button(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
         if main_button(ui, self.is_free(), "Send to slicer", size).clicked() {
             self.start_send(ui.ctx().clone());
+        }
+    }
+
+    fn undo_buttons(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        let keys = |shift| {
+            let modifiers = egui::Modifiers::COMMAND | shift;
+            ui.ctx()
+                .format_shortcut(&egui::KeyboardShortcut::new(modifiers, egui::Key::Z))
+        };
+        let (undo, redo) = (keys(egui::Modifiers::NONE), keys(egui::Modifiers::SHIFT));
+        for (way, name, keys) in [(Way::Undo, "Undo", undo), (Way::Redo, "Redo", redo)] {
+            let button = egui::Button::new(name).min_size(size);
+            let response = ui.add_enabled(self.can_go(way), button);
+            if response.on_hover_text(format!("Or press {keys}")).clicked() {
+                // The controls before this one have already been shown.
+                self.clicked_way = Some(way);
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -824,10 +962,9 @@ impl App {
     fn scoop_box(&mut self, ui: &mut egui::Ui) {
         let largest = largest_scoop(self.units);
         let mut radius = self.scoop_radius();
-        let number = egui::DragValue::new(&mut radius)
+        let number = number_box(&mut radius, 1)
             .range(SMALLEST_SCOOP..=largest)
             .speed(0.05)
-            .max_decimals(1)
             .suffix(" mm");
         let response = field(ui, "Scoop radius", |ui| ui.add(number));
         // Typing a height can pass through lower ones, which must not lose the
@@ -999,11 +1136,7 @@ pub fn millimetres_box(
 }
 
 pub fn millimetres(value: &mut f64, range: RangeInclusive<f64>) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
-        .range(range)
-        .speed(0.05)
-        .max_decimals(2)
-        .suffix(" mm")
+    number_box(value, 2).range(range).speed(0.05).suffix(" mm")
 }
 
 impl eframe::App for App {
@@ -1928,7 +2061,7 @@ mod tests {
         harness.key_press(egui::Key::Delete);
         harness.run();
         assert_eq!(items(&harness), before[..1]);
-        harness.get_by_label("Undo delete").click();
+        harness.get_by_label("Undo").click();
         harness.run();
         // A button that has the focus does not use the key.
         harness.get_by_label("Duplicate").focus();
@@ -1936,14 +2069,14 @@ mod tests {
         harness.key_press(egui::Key::Delete);
         harness.run();
         assert_eq!(items(&harness), before[..1]);
-        harness.get_by_label("Undo delete").click();
+        harness.get_by_label("Undo").click();
         harness.run();
         assert_eq!(items(&harness), before);
 
         harness.get_by_label("Delete all items").click();
         harness.run();
         assert!(items(&harness).is_empty());
-        harness.get_by_label("Undo delete").click();
+        harness.get_by_label("Undo").click();
         harness.run();
         assert_eq!(items(&harness), before);
     }
@@ -2855,8 +2988,8 @@ mod tests {
         harness.run();
         assert!(harness.query_by_label("Saved bin.stl").is_none());
         // It does not come back with the old size.
-        harness.state_mut().units.length = 1;
-        harness.run();
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 1);
         assert!(harness.query_by_label("Saved bin.stl").is_none());
     }
 
@@ -3381,7 +3514,7 @@ mod tests {
         harness.key_press(egui::Key::Delete);
         harness.run();
         assert_eq!(items(&harness).len(), 1);
-        harness.get_by_label("Undo delete").click();
+        harness.get_by_label("Undo").click();
         harness.run();
 
         // Tab gets there.
@@ -3428,5 +3561,421 @@ mod tests {
         harness.run();
         harness.get_by_label("Disk full");
         assert!(harness.state().busy.is_none());
+    }
+    /// Whether there is something to undo and to redo, as the buttons show.
+    fn can_undo_and_redo(harness: &Harness<'_, App>) -> [bool; 2] {
+        ["Undo", "Redo"].map(|name| {
+            let button = harness.get_by_label(name);
+            !button.accesskit_node().is_disabled()
+        })
+    }
+
+    fn press_undo(harness: &mut Harness<'_, App>) {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        harness.run();
+    }
+
+    fn press_redo(harness: &mut Harness<'_, App>) {
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        harness.key_press_modifiers(modifiers, egui::Key::Z);
+        harness.run();
+    }
+
+    /// Clicks a number box, and types without leaving it.
+    fn type_in(harness: &mut Harness<'_, App>, name: &str, text: &str) {
+        let role = egui::accesskit::Role::SpinButton;
+        harness.get_by_role_and_label(role, name).click();
+        harness.run();
+        harness.event(egui::Event::Text(text.to_owned()));
+        harness.run();
+    }
+
+    #[test]
+    fn every_change_to_the_part_can_be_undone_and_redone() {
+        type Change = fn(&mut App);
+        let changes: [Change; 27] = [
+            |app| app.kind = Kind::Baseplate,
+            |app| app.units.length = 2,
+            |app| app.units.width = 2,
+            |app| app.units.height = 4,
+            |app| app.colours.body = [1, 2, 3],
+            |app| app.colours.text = [1, 2, 3],
+            |app| app.magnet_holes = true,
+            |app| app.magnet.diameter = 5.0,
+            |app| app.fit_drawer = true,
+            |app| app.drawer.length = 300.0,
+            |app| app.drawer.width_edging = gridfinity::WidthEdging::Front,
+            |app| app.screw_holes = true,
+            |app| app.screw.head_diameter = 8.0,
+            |app| app.is_split = true,
+            |app| app.stacking_lip = false,
+            |app| app.scoop = true,
+            |app| app.scoop_radius = 12.0,
+            |app| app.label.tab = true,
+            |app| app.label.choices.side = Side::Left,
+            |app| app.label.choices.text = "M3".to_owned(),
+            |app| app.label.choices.font = "Ubuntu".to_owned(),
+            |app| app.label.choices.bold = true,
+            |app| app.label.choices.depth = 0.4,
+            |app| app.shadow_lip = true,
+            |app| app.shadow.clearance = 1.0,
+            |app| app.kind = Kind::ShadowBox,
+            |app| app.kind = Kind::Bin,
+        ];
+        let mut harness = harness(app_with_font());
+        harness.run();
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+        let mut parts = vec![harness.state().snapshot()];
+        for change in changes {
+            change(harness.state_mut());
+            harness.run();
+            let part = harness.state().snapshot();
+            assert_ne!(Some(&part), parts.last());
+            parts.push(part);
+        }
+        for (i, part) in parts.iter().enumerate().rev().skip(1) {
+            press_undo(&mut harness);
+            assert_eq!(harness.state().snapshot(), *part, "{i}");
+            assert_eq!(can_undo_and_redo(&harness), [i > 0, true]);
+        }
+        // Nothing is left to undo.
+        press_undo(&mut harness);
+        assert_eq!(harness.state().snapshot(), parts[0]);
+        for (i, part) in parts.iter().enumerate().skip(1) {
+            if i % 2 == 0 {
+                press_redo(&mut harness);
+            } else {
+                harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+                harness.run();
+            }
+            assert_eq!(harness.state().snapshot(), *part, "{i}");
+        }
+        assert_eq!(can_undo_and_redo(&harness), [true, false]);
+    }
+
+    #[test]
+    fn a_new_change_after_undo_leaves_nothing_to_redo() {
+        let mut harness = harness(App::default());
+        for _ in 0..2 {
+            harness.get_by_label("Increase length").click();
+            harness.run();
+        }
+        harness.get_by_label("Undo").click();
+        harness.run();
+        assert_eq!(harness.state().units.length, 2);
+        assert_eq!(can_undo_and_redo(&harness), [true, true]);
+        harness.get_by_label("Redo").click();
+        harness.run();
+        assert_eq!(harness.state().units.length, 3);
+        harness.get_by_label("Undo").click();
+        harness.run();
+        harness.get_by_label("Increase width").click();
+        harness.run();
+        assert_eq!(can_undo_and_redo(&harness), [true, false]);
+        press_redo(&mut harness);
+        let units = harness.state().units;
+        assert_eq!((units.length, units.width), (2, 2));
+        press_undo(&mut harness);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units, App::default().units);
+        assert_eq!(can_undo_and_redo(&harness), [false, true]);
+    }
+
+    #[test]
+    fn typing_in_one_box_is_one_change() {
+        let mut harness = harness(app_with_font());
+        type_in(&mut harness, "Length", "1");
+        harness.event(egui::Event::Text("2".to_owned()));
+        harness.run();
+        assert_eq!(harness.state().units.length, 12);
+        // Without pressing Enter first.
+        type_in(&mut harness, "Width", "3");
+        harness.get_by_label("Label tab").click();
+        harness.run();
+        let role = egui::accesskit::Role::TextInput;
+        harness.get_by_role_and_label(role, "Text").click();
+        harness.run();
+        for letter in ["M", "3", " ", "b"] {
+            harness.event(egui::Event::Text(letter.to_owned()));
+            harness.run();
+        }
+        assert_eq!(harness.state().label.choices.text, "M3 b");
+
+        // The box still has the keyboard, but its own undo stays out of this.
+        press_undo(&mut harness);
+        assert_eq!(harness.state().label.choices.text, "");
+        assert!(harness.state().label.tab);
+        press_redo(&mut harness);
+        assert_eq!(harness.state().label.choices.text, "M3 b");
+        // Typing goes on as another change.
+        harness.event(egui::Event::Text("c".to_owned()));
+        harness.run();
+        press_undo(&mut harness);
+        assert_eq!(harness.state().label.choices.text, "M3 b");
+        press_undo(&mut harness);
+        press_undo(&mut harness);
+        assert!(!harness.state().label.tab);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.width, 1);
+        assert_eq!(harness.state().units.length, 12);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 1);
+        assert_eq!(can_undo_and_redo(&harness), [false, true]);
+    }
+
+    #[test]
+    fn undo_puts_the_number_back_while_it_is_typed() {
+        let mut harness = harness(App::default());
+        harness.get_by_label("Increase width").click();
+        harness.run();
+        let role = egui::accesskit::Role::SpinButton;
+        let shown = |harness: &Harness<'_, App>| {
+            let number = harness.get_by_role_and_label(role, "Length");
+            number.value().unwrap_or_default()
+        };
+        type_in(&mut harness, "Length", "5");
+        press_undo(&mut harness);
+        assert_eq!(shown(&harness), "1");
+        assert_eq!(harness.state().units.length, 1);
+
+        // An empty box is not a change, so this does not undo the one before.
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.key_press(egui::Key::Backspace);
+        harness.run();
+        assert_eq!(shown(&harness), "");
+        press_undo(&mut harness);
+        assert_eq!(shown(&harness), "1");
+        assert_eq!(harness.state().units.width, 2);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.width, 1);
+    }
+
+    #[test]
+    fn typing_what_was_there_is_not_a_change() {
+        let mut harness = harness(App::default());
+        type_in(&mut harness, "Length", "5");
+        assert_eq!(can_undo_and_redo(&harness), [true, false]);
+        harness.key_press(egui::Key::Backspace);
+        harness.event(egui::Event::Text("1".to_owned()));
+        harness.run();
+        assert_eq!(harness.state().units.length, 1);
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+    }
+
+    #[test]
+    fn a_drag_is_one_change() {
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        let added = harness.state().snapshot();
+        let role = egui::accesskit::Role::SpinButton;
+        let clearance = harness.get_by_role_and_label(role, "Clearance");
+        let from = clearance.rect().center();
+        harness.drag_at(from);
+        harness.run();
+        for i in 1..5 {
+            harness.hover_at(from + egui::vec2(10.0 * i as f32, 0.0));
+            harness.run();
+            // Nothing jumps in the middle of it.
+            press_undo(&mut harness);
+        }
+        harness.drop_at(from + egui::vec2(50.0, 0.0));
+        harness.run();
+        let wider = harness.state().snapshot();
+        assert!(wider.clearance > added.clearance);
+
+        // The bar was added first, so it is not selected yet.
+        assert_eq!(harness.state().shadow.selected(), Some(1));
+        let plan = harness.get_by_label("Plan of the items").rect();
+        let scale = (plan.shrink(8.0).size() / egui::vec2(125.5, 125.5)).min_elem();
+        let [x, y] = items(&harness)[0].position;
+        let from = plan.center() + egui::vec2(x as f32, -y as f32) * scale;
+        harness.drag_at(from);
+        harness.run();
+        for i in 1..5 {
+            harness.hover_at(from + egui::vec2(0.0, 5.0 * i as f32));
+            harness.run();
+        }
+        harness.drop_at(from + egui::vec2(0.0, 25.0));
+        harness.run();
+        assert_ne!(items(&harness)[0], wider.items[0]);
+
+        press_undo(&mut harness);
+        assert_eq!(harness.state().snapshot(), wider);
+        // The item that moved is selected.
+        assert_eq!(harness.state().shadow.selected(), Some(0));
+        press_undo(&mut harness);
+        assert_eq!(harness.state().snapshot(), added);
+        // The photo made the box larger as well.
+        press_undo(&mut harness);
+        assert_eq!(harness.state().snapshot().items, []);
+        assert_eq!(harness.state().units, App::default().units);
+        assert_eq!(can_undo_and_redo(&harness), [false, true]);
+        for _ in 0..3 {
+            press_redo(&mut harness);
+        }
+        assert_eq!(items(&harness).len(), 2);
+        assert_ne!(items(&harness)[0], wider.items[0]);
+    }
+
+    #[test]
+    fn quick_clicks_are_separate_changes() {
+        let mut harness = harness(App::default());
+        let at = harness.get_by_label("Increase length").rect().center();
+        harness.hover_at(at);
+        harness.run();
+        for _ in 0..3 {
+            for pressed in [true, false] {
+                // One frame each, with none between the clicks.
+                harness.input_mut().events.push(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.step();
+            }
+        }
+        assert_eq!(harness.state().units.length, 4);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 3);
+    }
+
+    #[test]
+    fn looking_round_is_not_a_change() {
+        // The lengths and angles from a photo have more decimals than the boxes show.
+        let mut harness = shadow_box();
+        harness.get_by_label("Add items").click();
+        harness.run();
+        press_undo(&mut harness);
+        press_redo(&mut harness);
+        harness.state_mut().units.height = 6;
+        harness.run();
+        press_undo(&mut harness);
+        let before = harness.state().snapshot();
+        for _ in 0..60 {
+            harness.key_press(egui::Key::Tab);
+            harness.run();
+        }
+        harness.get_by_label("Reset view").click();
+        harness.run();
+        harness.key_press(egui::Key::ArrowLeft);
+        harness.run();
+        assert_eq!(harness.state().snapshot(), before);
+        // Any change would have cleared this.
+        assert_eq!(can_undo_and_redo(&harness), [true, true]);
+    }
+
+    #[test]
+    fn what_the_app_adjusts_is_not_a_change() {
+        let mut app = app_with_font();
+        app.scoop = true;
+        app.units.height = 4;
+        app.scoop_radius = 15.0;
+        app.label.tab = true;
+        app.label.choices.text = "M3".to_owned();
+        let mut harness = harness(app);
+        // The font was loaded, but nothing was changed.
+        assert!(!harness.state().label.is_waiting_for_font());
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+        harness.get_by_label("Decrease height").click();
+        harness.run();
+        assert!(harness.state().scoop_radius() < 15.0);
+        type_in(&mut harness, "Scoop radius", "4");
+        press_undo(&mut harness);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().scoop_radius(), 15.0);
+        assert_eq!(can_undo_and_redo(&harness), [false, true]);
+    }
+
+    #[test]
+    fn undo_does_nothing_behind_something_else() {
+        for name in ["Help", "Settings"] {
+            let mut harness = harness(App::default());
+            harness.get_by_label("Increase length").click();
+            harness.run();
+            harness.get_by_label(name).click();
+            harness.run();
+            press_undo(&mut harness);
+            assert_eq!(harness.state().units.length, 2, "{name}");
+            harness.key_press(egui::Key::Escape);
+            harness.run();
+            press_undo(&mut harness);
+            assert_eq!(harness.state().units.length, 1, "{name}");
+        }
+
+        let mut harness = shadow_box();
+        harness.get_by_label("Increase length").click();
+        harness.run();
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 2);
+        harness.get_by_label("Cancel photo").click();
+        harness.run();
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 1);
+    }
+
+    #[test]
+    fn a_list_has_its_own_undo() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        let mut harness = harness(app);
+        harness.get_by_label("Increase length").click();
+        harness.run();
+        let list = |harness: &mut Harness<'_, App>| {
+            let role = egui::accesskit::Role::ComboBox;
+            harness.get_by_role_and_label(role, "Font").click();
+            harness.run();
+        };
+        list(&mut harness);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 2);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        press_undo(&mut harness);
+        assert_eq!(harness.state().units.length, 1);
+    }
+
+    #[test]
+    fn using_the_settings_is_one_change() {
+        let mut harness = harness(App::default());
+        let before = harness.state().snapshot();
+        let settings = &mut harness.state_mut().settings;
+        settings.units.length = 5;
+        settings.kind = Kind::Baseplate;
+        settings.colours.body = [1, 2, 3];
+        harness.get_by_label("Settings").click();
+        harness.run();
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+        harness.get_by_label("Use now").click();
+        harness.run();
+        assert_eq!(harness.state().units.length, 5);
+        press_undo(&mut harness);
+        assert_eq!(harness.state().snapshot(), before);
+        assert_eq!(can_undo_and_redo(&harness), [false, true]);
+        // The settings themselves stay.
+        assert_eq!(harness.state().settings.units.length, 5);
+    }
+
+    #[test]
+    fn the_buttons_for_undo_fit_beside_the_others() {
+        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            let mut harness = harness(App::default());
+            harness.set_size(size);
+            harness.run();
+            let is_small = size == SMALLEST_WINDOW;
+            let before = if is_small { "Reset view" } else { "Baseplate" };
+            let right = if is_small {
+                size.x - 8.0
+            } else {
+                8.0 + SIDEBAR_WIDTH
+            };
+            let [before, undo, redo] =
+                [before, "Undo", "Redo"].map(|name| harness.get_by_label(name).rect());
+            assert!(before.right() < undo.left() && undo.right() < redo.left());
+            assert!(redo.right() <= right, "{redo:?}");
+            assert_eq!([undo.top(), redo.top()], [before.top(); 2]);
+        }
     }
 }

@@ -8,7 +8,7 @@ It makes three kinds of part, at a size you choose, with a 3D preview and roughl
 - **Shadow boxes**: solid bins with a pocket for each of your tools, traced from photos of them on white A4 or Letter paper. Choose a photo, or drop it on the window. Pockets have finger scoops, and the bins can have stacking lips and magnet holes.
 - **Baseplates**, with optional magnet and screw holes, and edging to fit a drawer. Large ones can be split into pieces that fit on the bed of your printer.
 
-Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
+Every change to the part can be undone. Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 
 The app works offline. If you agree, it asks GitHub for the latest version each time it opens, and shows a link if there is a newer one. GitHub then sees your IP address, but the app sends nothing else about you.
 
