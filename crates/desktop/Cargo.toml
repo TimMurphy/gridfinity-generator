@@ -11,6 +11,7 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "accesskit",
     "clipboard",
     "default_fonts",
+    "links",
     "wayland",
     "wgpu_no_default_features",
     "x11",
@@ -25,6 +26,13 @@ image = { version = "0.25.10", default-features = false, features = [
 log = "0.4"
 pollster = "1.0.3"
 rfd = "0.18.0"
+# For `ureq`, whose own choice of this comes with `webpki-roots`.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# Uses the system's certificates, as the list in `webpki-roots` has another licence.
+ureq = { version = "3.6.1", default-features = false, features = [
+    "platform-verifier",
+    "rustls-no-provider",
+] }
 
 # How `eframe` draws on each system. Windows and macOS always have these.
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]

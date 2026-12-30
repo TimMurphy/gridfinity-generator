@@ -22,6 +22,7 @@ pub const ACCENT: Color32 = Color32::from_rgb(255, 205, 64);
 /// Text on [`ACCENT`].
 pub const ON_ACCENT: Color32 = Color32::from_rgb(20, 16, 4);
 const ERROR: Color32 = Color32::from_rgb(255, 150, 150);
+const LINK: Color32 = Color32::from_rgb(130, 190, 255);
 /// Behind selected text.
 const SELECTION: Color32 = Color32::from_rgb(0, 50, 120);
 /// Corner radius of controls.
@@ -75,6 +76,7 @@ fn visuals() -> Visuals {
     visuals.extreme_bg_color = CONTROL;
     visuals.window_stroke = Stroke::new(1.0, OUTLINE);
     visuals.error_fg_color = ERROR;
+    visuals.hyperlink_color = LINK;
     visuals.selection.bg_fill = SELECTION;
     // Colours selected text, and the outline of the box being typed in.
     visuals.selection.stroke = Stroke::new(1.5, ACCENT);
@@ -136,7 +138,7 @@ mod tests {
                 assert!(contrast(widget.text_color(), behind) >= 7.0);
             }
         }
-        for text in [ERROR, QUIET] {
+        for text in [ERROR, LINK, QUIET] {
             for behind in [BACKGROUND, CARD] {
                 assert!(contrast(text, behind) >= 7.0);
             }

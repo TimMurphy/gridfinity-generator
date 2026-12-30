@@ -46,9 +46,10 @@ impl Topic {
                     "Send to slicer uses the default app for 3MF files, which you can change in your system's settings. 3MF files keep colours and STL files do not.",
                 ),
                 (
-                    "Hints:",
-                    "point at a control to see more about it, if there is more to say.",
+                    "New versions:",
+                    "the app only asks GitHub for them if you agree.",
                 ),
+                ("Hints:", "point at a control to see more about it."),
             ],
             Self::Parts => &[
                 (
@@ -166,6 +167,10 @@ pub struct Help(Option<Topic>);
 impl Help {
     pub fn open(&mut self, topic: Topic) {
         self.0 = Some(topic);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Shows the help over everything else. `topic` is where F1 opens it.

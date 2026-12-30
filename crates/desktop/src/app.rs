@@ -13,6 +13,7 @@ use gridfinity::{
 use crate::dialog;
 use crate::help::{Help, Topic};
 use crate::label::LabelForm;
+use crate::new_version::{NewVersion, VersionCheck};
 use crate::part::{Colours, Part};
 use crate::photo_import::PhotoSettings;
 use crate::preview::{Preview, RepaintOnDrop};
@@ -106,6 +107,7 @@ pub struct App {
     /// The settings for photos that were passed on last.
     photo_settings: PhotoSettings,
     settings_dialog: SettingsDialog,
+    new_version: NewVersion,
     /// Set while a part is being saved or sent, including while the save dialog
     /// is open.
     busy: Option<Receiver<Outcome>>,
@@ -148,6 +150,7 @@ impl App {
             settings_file: file,
             settings_error: None,
             settings_dialog: SettingsDialog::default(),
+            new_version: NewVersion::default(),
             busy: None,
             outcome: None,
             written: None,
@@ -231,6 +234,7 @@ impl App {
             clearance: self.shadow.clearance,
             new_items: self.settings.new_items,
             photo: self.shadow.photo_settings,
+            version_check: self.settings.version_check,
         }
     }
 
@@ -322,7 +326,7 @@ impl App {
         let is_covered = !ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
         let problem = |files: &[PathBuf]| {
             if is_covered {
-                Some("A photo cannot be added while the help or the settings are open.")
+                Some("A photo cannot be added while something else covers the window.")
             } else if files.iter().any(|file| *file != files[0]) {
                 // X11 can report the same file more than once.
                 Some("Only one photo can be added at a time.")
@@ -569,6 +573,27 @@ impl App {
         }
     }
 
+    /// Asks the user whether to check for a new version, and checks if they agreed. This
+    /// is apart from [`Self::show`], so that the question does not cover what is tested.
+    fn check_version(&mut self, ctx: &egui::Context) {
+        // The settings can still change the answer.
+        if self.help.is_open() || self.settings_dialog.is_open {
+            return;
+        }
+        // Settings that could not be read may have an answer, and saving a new one
+        // would replace them.
+        if self.settings.version_check == VersionCheck::Ask
+            && self.settings_error.is_none()
+            && let Some(answer) = self.new_version.ask(ctx)
+        {
+            self.settings.version_check = answer;
+            self.save_settings();
+        }
+        if self.settings.version_check == VersionCheck::On {
+            self.new_version.check(ctx);
+        }
+    }
+
     fn help_button(&mut self, ui: &mut egui::Ui) {
         if ui.button("Help").on_hover_text("Or press F1").clicked() {
             self.help.open(self.help_topic());
@@ -617,6 +642,9 @@ impl App {
         }
         // Whatever the part, as a photo can be dropped on any.
         self.shadow.show_error(ui);
+        if self.settings.version_check == VersionCheck::On {
+            self.new_version.show(ui);
+        }
         if let Some(message) = &self.settings_error {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
@@ -872,6 +900,7 @@ impl eframe::App for App {
             ui.send_viewport_cmd(egui::ViewportCommand::Maximized(self.settings.maximised));
         }
 
+        self.check_version(ui.ctx());
         egui::CentralPanel::default().show(ui, |ui| self.show(ui));
     }
 
@@ -1297,7 +1326,7 @@ mod tests {
     }
 
     const DROP: &str = "Drop the photo to add its items to a shadow box";
-    const COVERED: &str = "A photo cannot be added while the help or the settings are open.";
+    const COVERED: &str = "A photo cannot be added while something else covers the window.";
     const ONE: &str = "Only one photo can be added at a time.";
     const OPENING: &str = "Another photo is being opened.";
     const CHECKING: &str =
@@ -2559,6 +2588,167 @@ mod tests {
                 .is_none()
         );
         assert!(App::load(Some(file)).settings_error.is_none());
+    }
+
+    const QUESTION: &str = "Check for new versions?";
+
+    /// The app as `main` starts it, with the question about new versions.
+    fn opened(file: &std::path::Path) -> Harness<'static, App> {
+        let mut harness = Harness::builder().with_max_steps(100_000).build_ui_state(
+            |ui, app: &mut App| {
+                theme::apply(ui.ctx());
+                app.check_version(ui.ctx());
+                app.show(ui);
+            },
+            App::load(Some(file.to_owned())),
+        );
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn asks_once_whether_to_check_for_new_versions() {
+        let dir = crate::temp_dir::TempDir::new("version-question");
+        for (button, answer) in [
+            ("Check for new versions", VersionCheck::On),
+            ("Do not check", VersionCheck::Off),
+        ] {
+            // Settings from before there was a question do not have an answer.
+            let file = dir.0.join(button).join("settings.txt");
+            std::fs::create_dir(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "length = 4\n").unwrap();
+            let mut harness = opened(&file);
+            harness.get_by_label(QUESTION);
+            assert!(!harness.state().new_version.has_checked());
+            harness.get_by_label(button).click();
+            harness.run();
+            assert!(harness.query_by_label(QUESTION).is_none());
+
+            let harness = opened(&file);
+            assert!(harness.query_by_label(QUESTION).is_none());
+            let app = harness.state();
+            assert_eq!(app.settings.version_check, answer);
+            assert_eq!(app.settings.units.length, 4);
+            assert_eq!(app.new_version.has_checked(), answer == VersionCheck::On);
+        }
+    }
+
+    #[test]
+    fn closing_the_question_is_not_an_answer() {
+        let dir = crate::temp_dir::TempDir::new("version-closed");
+        let file = dir.0.join("settings.txt");
+        let mut harness = opened(&file);
+        // The help and the settings can be read first.
+        for (modifiers, key) in [
+            (egui::Modifiers::NONE, egui::Key::F1),
+            (egui::Modifiers::COMMAND, egui::Key::Comma),
+        ] {
+            harness.key_press_modifiers(modifiers, key);
+            harness.run();
+            assert!(harness.query_by_label(QUESTION).is_none());
+            harness.key_press(egui::Key::Escape);
+            harness.run();
+            harness.get_by_label(QUESTION);
+        }
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(harness.query_by_label(QUESTION).is_none());
+        assert!(!harness.state().new_version.has_checked());
+        assert_eq!(harness.state().settings.version_check, VersionCheck::Ask);
+        // It comes back the next time.
+        opened(&file).get_by_label(QUESTION);
+    }
+
+    #[test]
+    fn the_question_does_not_replace_settings_that_could_not_be_read() {
+        let dir = crate::temp_dir::TempDir::new("version-damaged");
+        let file = dir.0.join("settings.txt");
+        std::fs::write(&file, "check for new versions = perhaps").unwrap();
+        let mut harness = opened(&file);
+        assert!(harness.query_by_label(QUESTION).is_none());
+        assert!(!harness.state().new_version.has_checked());
+        harness.get_by_label("Settings").click();
+        harness.run();
+        harness.get_by_label("Close").click();
+        harness.run();
+        harness.get_by_label(QUESTION);
+    }
+
+    #[test]
+    fn the_settings_can_change_the_answer() {
+        let dir = crate::temp_dir::TempDir::new("version-settings");
+        let file = dir.0.join("settings.txt");
+        std::fs::write(&file, "check for new versions = off").unwrap();
+        let mut harness = opened(&file);
+        harness.get_by_label("Settings").click();
+        harness.run();
+        // There is nothing to restore, as this is an answer and not a starting value.
+        let button = harness.get_by_label("Restore original").accesskit_node();
+        assert!(button.is_disabled());
+        harness.get_by_label("Check for new versions").click();
+        harness.run();
+        harness.get_by_label("Copy from window").click();
+        harness.run();
+        harness.state_mut().settings.units.length = 4;
+        harness.run();
+        harness.get_by_label("Restore original").click();
+        harness.run();
+        // The answer counts once the settings are closed.
+        assert!(!harness.state().new_version.has_checked());
+        harness.get_by_label("Use now").click();
+        harness.run();
+        assert!(harness.state().new_version.has_checked());
+        let expected = Settings {
+            version_check: VersionCheck::On,
+            ..Settings::default()
+        };
+        assert_eq!(App::load(Some(file)).settings, expected);
+    }
+
+    #[test]
+    fn a_newer_version_is_shown_with_a_link() {
+        let settings = Settings {
+            version_check: VersionCheck::On,
+            ..Settings::default()
+        };
+        for (latest, is_newer) in [(env!("CARGO_PKG_VERSION"), false), ("999.0.10", true)] {
+            for size in [SMALLEST, egui::vec2(1280.0, 800.0)] {
+                let mut harness = harness(App::new(settings.clone(), None));
+                harness.set_size(size);
+                let ctx = harness.ctx.clone();
+                harness.state_mut().new_version.check_for_test(&ctx, latest);
+                // The answer comes from another thread.
+                for _ in 0..if is_newer { 1000 } else { 20 } {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                    harness.state_mut().check_version(&ctx);
+                    harness.run();
+                    if harness.query_by_label_contains("is available").is_some() {
+                        break;
+                    }
+                }
+                let message = harness.query_by_label("Version 999.0.10 is available.");
+                assert_eq!(message.is_some(), is_newer, "{latest}");
+                if !is_newer {
+                    continue;
+                }
+                let link = harness.get_by_label("See what is new and download it");
+                assert!(link.rect().right() <= size.x, "{:?}", link.rect());
+                link.click();
+                harness.step();
+                let commands = &harness.output().platform_output.commands;
+                let page = "https://github.com/TimMurphy/gridfinity-generator/releases/latest";
+                assert!(
+                    commands.iter().any(|command| {
+                        matches!(command, egui::OutputCommand::OpenUrl(open) if open.url == page)
+                    }),
+                    "{commands:?}"
+                );
+                harness.run();
+                harness.state_mut().settings.version_check = VersionCheck::Off;
+                harness.run();
+                assert!(harness.query_by_label_contains("is available").is_none());
+            }
+        }
     }
 
     #[test]
