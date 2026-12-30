@@ -23,7 +23,9 @@ There will not be a command-line version.
 - Works without a graphics card, as in a virtual machine. Windows then draws with its own software for DirectX 12. OpenGL is not used there, because Windows only has version 1.1 of it without a graphics driver.
 - If the app cannot start, crashes or loses the graphics driver, it closes and a message says why. Windows has no terminal to show it in.
 - Opens maximised, keeping the title bar and close button, unless the settings say otherwise.
-- In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending right under them. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. Neither scrolls, and every control fits in both. The smallest window is 480 × 508 points. The message that text was made smaller to fit is below the buttons, so that they do not move when it appears. Other messages are above the preview.
+- In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending right under them. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. The smallest window is 480 × 400 points. The message that text was made smaller to fit is below the buttons, so that they do not move when it appears. Other messages are above the preview.
+- Controls that do not fit scroll, but the kinds of part and the buttons stay in place, and so does the colour in a small window. The settings and the help scroll in the same way, under their tabs. No control has to scroll in a window of at least 480 × 508 points, and the preview keeps at least 130 points of height in the smallest one, less any messages.
+- Whatever scrolls has a visible scroll bar that can be dragged, as laptops have no scroll wheel. It goes away when everything fits. Moving to a control with Tab or Shift+Tab scrolls to it.
 - **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
 - Uses one high contrast theme, whatever the system theme is: near-white text on dark blue-grey, with rounded controls. Yellow is for what is chosen or switched on, the text and outline of the control that is hovered or focused, and the outline of a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
 - Makes hollow bins, [shadow boxes](#shadow-box) and baseplates, chosen with a row of buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
@@ -114,7 +116,7 @@ There will not be a command-line version.
 ### Help
 
 - A **Help** button beside **Reset view**, or the F1 key, opens short explanations over the rest of the window. **Close**, Esc, F1 or a click outside closes them.
-- There are five topics: basics, parts, photos, shadow boxes, and mouse and keys. Each fits in the smallest window without scrolling.
+- There are five topics: basics, parts, photos, shadow boxes, and mouse and keys. Each fits in the smallest window, and scrolls if the app is zoomed in too far for that.
 - It opens at the topic that suits the part: photos for an empty shadow box or while a photo is being checked, shadow boxes once there are items, and basics for the rest.
 - The help is part of the app, so it works without an internet connection.
 

@@ -24,7 +24,7 @@ pub const VIEW_TURNS: RangeInclusive<f64> = -180.0..=180.0;
 pub const VIEW_TILTS: RangeInclusive<f64> = -90.0..=90.0;
 /// The sizes of a window that is not maximised, in points.
 pub const WINDOW_WIDTHS: RangeInclusive<u32> = 480..=10_000;
-pub const WINDOW_HEIGHTS: RangeInclusive<u32> = 508..=10_000;
+pub const WINDOW_HEIGHTS: RangeInclusive<u32> = 400..=10_000;
 /// Space between new items and past a new finger scoop, in millimetres.
 pub const GAPS: RangeInclusive<f64> = 0.0..=50.0;
 

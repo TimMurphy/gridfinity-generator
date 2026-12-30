@@ -15,12 +15,14 @@ use crate::settings::{
 };
 use crate::shadow::{CLEARANCES, WIDEST_SCOOP};
 use crate::theme;
-use crate::widgets::{choices, colour_box, dialog, field, main_button, rows, switch, wide_field};
+use crate::widgets::{
+    choices, colour_box, dialog, dialog_page, field, main_button, rows, switch, wide_field,
+};
 
 /// Space that every page gets, so that the buttons stay in place.
 const HEIGHT: f32 = 215.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Page {
     #[default]
     Start,
@@ -78,8 +80,8 @@ impl SettingsDialog {
                 choices(ui, &mut self.page, &PAGES);
             });
             ui.add_space(4.0);
-            ui.scope(|ui| {
-                ui.set_min_height(HEIGHT);
+            let buttons = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+            dialog_page(ui, self.page, HEIGHT, buttons, |ui| {
                 rows(ui, |ui| match self.page {
                     Page::Start => general(ui, settings),
                     Page::Parts => parts(ui, settings),

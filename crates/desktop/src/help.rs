@@ -3,11 +3,11 @@
 use eframe::egui::{self, FontSelection, RichText, text::LayoutJob};
 
 use crate::theme;
-use crate::widgets::{choices, dialog, is_pressed_once};
+use crate::widgets::{choices, dialog, dialog_page, is_pressed_once};
 
 /// Space that every topic gets, so that the buttons stay in place.
 const HEIGHT: f32 = 220.0;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Topic {
     Basics,
     Parts,
@@ -185,8 +185,7 @@ impl Help {
                 choices(ui, topic, &TOPICS);
             });
             ui.add_space(6.0);
-            ui.scope(|ui| {
-                ui.set_min_height(HEIGHT);
+            dialog_page(ui, *topic, HEIGHT, 0.0, |ui| {
                 ui.spacing_mut().item_spacing.y = 9.0;
                 for (name, text) in topic.entries() {
                     ui.label(entry(ui, name, text));
@@ -234,6 +233,8 @@ mod tests {
         for (topic, name, _) in TOPICS {
             harness.state_mut().open(topic);
             harness.run();
+            let role = egui::accesskit::Role::ScrollBar;
+            assert!(harness.query_by_role(role).is_none(), "{name}");
             let close = harness.get_by_label("Close").rect();
             assert!(close.top() >= 8.0, "{name} {close:?}");
             let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST_WINDOW);
@@ -241,6 +242,45 @@ mod tests {
                 let rect = harness.get_by_label_contains(part).rect();
                 assert!(window.shrink(8.0).contains_rect(rect), "{part} {rect:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_topic_scrolls_when_it_does_not_fit() {
+        // Smaller than the window can be, as after zooming in with Ctrl+plus.
+        let mut harness = Harness::builder().with_size([480.0, 280.0]).build_ui_state(
+            |ui, help: &mut Help| {
+                theme::apply(ui.ctx());
+                help.show(ui.ctx(), Topic::Basics);
+            },
+            Help::default(),
+        );
+        for (topic, name, _) in TOPICS {
+            harness.state_mut().open(topic);
+            harness.run();
+            harness.run();
+            let places = |harness: &Harness<'_, Help>| {
+                ["Close", "Mouse and keys"].map(|name| harness.get_by_label(name).rect())
+            };
+            let before = places(&harness);
+            assert!(before[0].top() >= 8.0, "{name} {before:?}");
+            let role = egui::accesskit::Role::ScrollBar;
+            let bar = harness.get_by_role(role).rect();
+            assert!(bar.top() >= before[1].bottom(), "{name} {bar:?}");
+            assert!(bar.bottom() <= 272.0, "{name} {bar:?}");
+            let (last, _) = topic.entries().last().unwrap();
+            let bottom =
+                |harness: &Harness<'_, Help>| harness.get_by_label_contains(last).rect().bottom();
+            assert!(bottom(&harness) > bar.bottom(), "{name}");
+            let bar = bar.shrink(4.0);
+            harness.drag_at(bar.center_top());
+            harness.run();
+            harness.hover_at(bar.center_bottom());
+            harness.run();
+            harness.drop_at(bar.center_bottom());
+            harness.run();
+            assert!(bottom(&harness) <= bar.bottom() + 4.0, "{name}");
+            assert_eq!(places(&harness), before, "{name}");
         }
     }
 }

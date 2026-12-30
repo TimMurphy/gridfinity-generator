@@ -23,7 +23,8 @@ use crate::shadow::ShadowForm;
 use crate::slicer;
 use crate::theme;
 use crate::widgets::{
-    choices, colour_box, field, is_pressed_once, is_sidebar, main_button, section, sidebar, switch,
+    choices, colour_box, field, is_pressed_once, is_sidebar, main_button, scrolling, section,
+    sidebar, switch,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -36,10 +37,13 @@ pub const MAX_UNITS: BinUnits = BinUnits {
 
 /// The smallest window, inside its margins, that has the controls in a sidebar.
 const SIDEBAR_FROM: egui::Vec2 = egui::vec2(900.0, 640.0);
-/// The smallest window. A shadow box has the most controls, and still has space for
-/// its plan and preview in this.
-pub const SMALLEST_WINDOW: egui::Vec2 = egui::vec2(480.0, 508.0);
+/// The smallest window. The controls scroll in this, so that there is still space for
+/// the preview.
+pub const SMALLEST_WINDOW: egui::Vec2 = egui::vec2(480.0, 400.0);
 const SIDEBAR_WIDTH: f32 = 400.0;
+/// Heights of the buttons under the sidebar.
+const SEND_HEIGHT: f32 = 32.0;
+const SAVE_HEIGHT: f32 = 28.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -236,9 +240,11 @@ impl App {
         self.show_settings(ui.ctx());
 
         let space = ui.available_rect_before_wrap();
-        // A sidebar has to have space for every control, as it does not scroll.
+        // The sidebar has space for every control from this height, without scrolling.
         if space.width() < SIDEBAR_FROM.x || space.height() < SIDEBAR_FROM.y {
-            self.show_controls(ui);
+            self.show_kinds(ui);
+            let height = ui.available_height() - Self::height_below(ui);
+            scrolling(ui, "controls", height, |ui| self.show_controls(ui));
             let part = self.part();
             ui.horizontal(|ui| {
                 ui.label(format!("Size: {}", size_text(&part)));
@@ -263,7 +269,12 @@ impl App {
 
         let (side, main) = space.split_left_right_at_x(space.left() + SIDEBAR_WIDTH);
         let part = sidebar(ui, side, |ui| {
-            self.show_controls(ui);
+            self.show_kinds(ui);
+            // A message about a size can come below the buttons.
+            let message = ui.text_style_height(&egui::TextStyle::Body);
+            let below = SEND_HEIGHT + SAVE_HEIGHT + message + 3.0 * ui.spacing().item_spacing.y;
+            let height = ui.available_height() - below;
+            scrolling(ui, "controls", height, |ui| self.show_controls(ui));
             self.sidebar_buttons(ui);
             let part = self.part();
             self.show_size_message(ui, &part);
@@ -287,19 +298,37 @@ impl App {
         });
     }
 
+    /// Height for the buttons and the picture, under controls in lines.
+    fn height_below(ui: &egui::Ui) -> f32 {
+        // Enough for the plan of a shadow box, or for a preview and a few messages.
+        const PICTURE: f32 = 150.0;
+        let spacing = ui.spacing();
+        let row = spacing.interact_size.y + spacing.item_spacing.y;
+        // The size of the part, the buttons, and the space after each.
+        2.0 * (row + 8.0) + PICTURE
+    }
+
+    /// The buttons for the kind of part, which do not scroll with the other controls.
+    /// Without a sidebar, there is space beside them for the colour.
+    fn show_kinds(&mut self, ui: &mut egui::Ui) {
+        if is_sidebar(ui) {
+            choices(ui, &mut self.kind, &KINDS);
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            choices(ui, &mut self.kind, &KINDS);
+            field(ui, "Colour", |ui| {
+                colour_box(ui, "colour", &mut self.colours.body)
+            });
+        });
+        ui.add_space(8.0);
+    }
+
     fn show_controls(&mut self, ui: &mut egui::Ui) {
         let is_sidebar = is_sidebar(ui);
         if is_sidebar {
-            choices(ui, &mut self.kind, &KINDS);
             size_card(ui, self.sizes());
         } else {
-            ui.horizontal_wrapped(|ui| {
-                choices(ui, &mut self.kind, &KINDS);
-                field(ui, "Colour", |ui| {
-                    colour_box(ui, "colour", &mut self.colours.body)
-                });
-            });
-            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for (i, (name, value, range)) in self.sizes().into_iter().enumerate() {
                     if i > 0 {
@@ -384,11 +413,11 @@ impl App {
 
     /// The buttons for saving and sending, as wide as the sidebar.
     fn sidebar_buttons(&mut self, ui: &mut egui::Ui) {
-        let full = egui::vec2(ui.available_width(), 32.0);
+        let full = egui::vec2(ui.available_width(), SEND_HEIGHT);
         ui.vertical_centered(|ui| self.send_button(ui, full));
         ui.columns(Format::ALL.len(), |columns| {
             for (ui, format) in columns.iter_mut().zip(Format::ALL) {
-                let size = egui::vec2(ui.available_width(), 28.0);
+                let size = egui::vec2(ui.available_width(), SAVE_HEIGHT);
                 ui.vertical_centered(|ui| self.save_button(ui, format, size));
             }
         });
@@ -787,12 +816,18 @@ mod tests {
 
     /// The smallest window without its margins.
     const SMALLEST: egui::Vec2 = egui::vec2(SMALLEST_WINDOW.x - 16.0, SMALLEST_WINDOW.y - 16.0);
+    /// A window as low as it can be without anything having to scroll.
+    const NO_SCROLLING: egui::Vec2 = egui::vec2(480.0, 508.0);
 
     fn harness(app: App) -> Harness<'static, App> {
         // The preview repaints until its model is built, however long that takes.
-        Harness::builder()
-            .with_max_steps(100_000)
-            .build_ui_state(|ui, app: &mut App| app.show(ui), app)
+        Harness::builder().with_max_steps(100_000).build_ui_state(
+            |ui, app: &mut App| {
+                theme::apply(ui.ctx());
+                app.show(ui);
+            },
+            app,
+        )
     }
 
     /// Clicks a box, replaces its number and presses Enter.
@@ -1336,11 +1371,11 @@ mod tests {
     }
 
     #[test]
-    fn the_label_controls_fit_in_the_smallest_window() {
+    fn the_label_controls_fit_in_a_low_window() {
         let mut app = app_with_font();
         app.label.tab = true;
         let harness = Harness::builder()
-            .with_size(SMALLEST)
+            .with_size(NO_SCROLLING)
             .build_ui_state(|ui, app: &mut App| app.show(ui), app);
         for name in [
             "Underline",
@@ -1372,29 +1407,14 @@ mod tests {
 
     #[test]
     fn every_control_fits_in_the_smallest_sidebar() {
-        let mut bin = App {
-            scoop: true,
-            magnet_holes: true,
-            ..app_with_font()
-        };
-        bin.label.show_all_for_test();
-        // Too long for the bin, which adds a message.
-        bin.label.choices.text = "M3 bolts, 10 mm".to_owned();
-        let baseplate = App {
-            kind: Kind::Baseplate,
-            magnet_holes: true,
-            screw_holes: true,
-            ..App::default()
-        };
-        let mut shadow_box = shadow_box();
-        shadow_box.get_by_label("Add items").click();
-        shadow_box.run();
-        shadow_box.get_by_label("Magnet holes").click();
-        for (mut harness, last, end) in [
-            (harness(bin), "Text colour", "Text made smaller"),
-            (harness(baseplate), "Head diameter", "Save STL"),
-            (shadow_box, "Delete", "Save STL"),
-        ] {
+        for (mut harness, last) in with_every_control() {
+            // Too long for the bin, which adds a message.
+            harness.state_mut().label.choices.text = "M3 bolts, 10 mm".to_owned();
+            let end = if last == "Text colour" {
+                "Text made smaller"
+            } else {
+                "Save STL"
+            };
             // With a margin all round.
             const MARGIN: f32 = 8.0;
             harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(2.0 * MARGIN));
@@ -1420,6 +1440,222 @@ mod tests {
             }
             let rect = harness.get_by_label_contains(end).rect();
             assert!(rect.bottom() <= bottom, "{end} {rect:?}");
+        }
+    }
+
+    /// Each kind of part with all of its controls, and the name of the last one.
+    fn with_every_control() -> [(Harness<'static, App>, &'static str); 3] {
+        let mut bin = App {
+            scoop: true,
+            magnet_holes: true,
+            ..app_with_font()
+        };
+        bin.label.show_all_for_test();
+        let baseplate = App {
+            kind: Kind::Baseplate,
+            magnet_holes: true,
+            screw_holes: true,
+            ..App::default()
+        };
+        let mut shadow_box = shadow_box();
+        shadow_box.get_by_label("Add items").click();
+        shadow_box.run();
+        shadow_box.get_by_label("Magnet holes").click();
+        [
+            (harness(bin), "Text colour"),
+            (harness(baseplate), "Head diameter"),
+            (shadow_box, "Delete"),
+        ]
+    }
+
+    /// Where the scroll bar is, if there is one.
+    fn scroll_bar(harness: &Harness<'_, App>) -> Option<egui::Rect> {
+        let role = egui::accesskit::Role::ScrollBar;
+        harness.query_by_role(role).map(|node| node.rect())
+    }
+
+    fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, to: egui::Pos2) {
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(to);
+        harness.run();
+        harness.drop_at(to);
+        harness.run();
+    }
+
+    /// Drags the scroll bar from one end to the other.
+    fn drag_scroll_bar(harness: &mut Harness<'_, App>, down: bool) {
+        let bar = scroll_bar(harness).expect("nothing scrolls").shrink(4.0);
+        let (top, bottom) = (bar.center_top(), bar.center_bottom());
+        let (from, to) = if down { (top, bottom) } else { (bottom, top) };
+        drag(harness, from, to);
+    }
+
+    /// The control with this name, not the text beside it.
+    fn control(harness: &Harness<'_, App>, name: &str) -> egui::Rect {
+        let nodes = harness.query_all_by_label(name);
+        nodes.last().expect(name).rect()
+    }
+
+    /// Presses Tab, or Shift+Tab, until a control has the keyboard.
+    fn press_tab_until(harness: &mut Harness<'_, App>, name: &str, modifiers: egui::Modifiers) {
+        for _ in 0..100 {
+            harness.key_press_modifiers(modifiers, egui::Key::Tab);
+            harness.run();
+            let mut nodes = harness.query_all_by_label(name);
+            if nodes.any(|node| node.is_focused()) {
+                return;
+            }
+        }
+        panic!("the keyboard did not get to {name}");
+    }
+
+    const BUTTONS: [&str; 5] = [
+        "Hollow bin",
+        "Settings",
+        "Send to slicer",
+        "Save STL…",
+        "Reset view",
+    ];
+
+    #[test]
+    fn nothing_scrolls_when_everything_fits() {
+        for (mut harness, last) in with_every_control() {
+            for size in [
+                NO_SCROLLING,
+                SIDEBAR_FROM + egui::Vec2::splat(16.0),
+                egui::vec2(1600.0, 1000.0),
+            ] {
+                harness.set_size(size);
+                harness.run();
+                assert_eq!(scroll_bar(&harness), None, "{last} {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn controls_scroll_in_the_smallest_window() {
+        for (mut harness, last) in with_every_control() {
+            harness.set_size(SMALLEST_WINDOW);
+            harness.run();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST_WINDOW);
+            let places =
+                |harness: &Harness<'_, App>| BUTTONS.map(|name| harness.get_by_label(name).rect());
+            let before = places(&harness);
+            for (name, rect) in BUTTONS.iter().zip(before) {
+                assert!(window.contains_rect(rect), "{name} {rect:?}");
+            }
+            let preview = harness.get_by_label("3D preview").rect();
+            // A message about the tab takes up some of the space.
+            assert!(preview.height() >= 110.0, "{last} {preview:?}");
+            assert!(window.contains_rect(preview), "{last} {preview:?}");
+
+            if last == "Head diameter" {
+                // A baseplate has few enough controls for even this window.
+                assert_eq!(scroll_bar(&harness), None);
+                continue;
+            }
+            let bar = scroll_bar(&harness).expect(last);
+            assert!(bar.top() >= before[0].bottom(), "{last} {bar:?}");
+            assert!(bar.bottom() <= before[1].top(), "{last} {bar:?}");
+            assert!(control(&harness, last).top() >= bar.bottom(), "{last}");
+            let first = control(&harness, "Length");
+            drag_scroll_bar(&mut harness, true);
+            let rect = control(&harness, last);
+            assert!(rect.bottom() <= bar.bottom(), "{last} {rect:?} {bar:?}");
+            assert!(rect.right() <= bar.left(), "{last} {rect:?} {bar:?}");
+            assert_eq!(places(&harness), before);
+            drag_scroll_bar(&mut harness, false);
+            assert_eq!(control(&harness, "Length"), first);
+        }
+    }
+
+    #[test]
+    fn tab_scrolls_to_the_next_control() {
+        for (mut harness, last) in with_every_control() {
+            harness.set_size(SMALLEST_WINDOW);
+            harness.run();
+            let Some(bar) = scroll_bar(&harness) else {
+                continue;
+            };
+            for (name, modifiers) in [
+                (last, egui::Modifiers::NONE),
+                ("Length", egui::Modifiers::SHIFT),
+                // Round past the first control and the preview.
+                (last, egui::Modifiers::SHIFT),
+                ("Length", egui::Modifiers::NONE),
+            ] {
+                press_tab_until(&mut harness, name, modifiers);
+                let rect = control(&harness, name);
+                assert!(
+                    bar.top() <= rect.top() && rect.bottom() <= bar.bottom(),
+                    "{name} {rect:?} {bar:?}"
+                );
+            }
+            // Scrolling away does not go back to it.
+            drag_scroll_bar(&mut harness, true);
+            assert!(control(&harness, "Length").bottom() <= bar.top());
+        }
+    }
+
+    #[test]
+    fn the_sidebar_scrolls_with_large_text() {
+        let [(mut harness, last), ..] = with_every_control();
+        harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
+        harness.ctx.all_styles_mut(|style| {
+            for font in style.text_styles.values_mut() {
+                font.size *= 1.4;
+            }
+        });
+        harness.run();
+        let bar = scroll_bar(&harness).unwrap();
+        let send = harness.get_by_label("Send to slicer").rect();
+        assert!(bar.top() >= harness.get_by_label("Hollow bin").rect().bottom());
+        assert!(bar.right() <= send.right() && bar.bottom() <= send.top());
+        drag_scroll_bar(&mut harness, true);
+        let rect = control(&harness, last);
+        assert!(rect.bottom() <= bar.bottom(), "{rect:?} {bar:?}");
+        assert_eq!(harness.get_by_label("Send to slicer").rect(), send);
+        let save = harness.get_by_label("Save STL…").rect();
+        assert!(save.bottom() <= 8.0 + SIDEBAR_FROM.y, "{save:?}");
+    }
+
+    #[test]
+    fn the_settings_scroll_when_they_do_not_fit() {
+        // Smaller than the window can be, as after zooming in with Ctrl+plus.
+        let size = egui::vec2(480.0, 280.0);
+        let mut app = app_with_font();
+        app.settings.maximised = false;
+        app.settings_dialog.is_open = true;
+        let mut harness = harness(app);
+        harness.set_size(size);
+        harness.run();
+        harness.run();
+        let buttons = ["Close", "General", "Use now", "Restore original"];
+        let places =
+            |harness: &Harness<'_, App>| buttons.map(|name| harness.get_by_label(name).rect());
+        let before = places(&harness);
+        for rect in before {
+            assert!(rect.top() >= 8.0 && rect.bottom() <= size.y - 8.0);
+        }
+        for (page, last) in [
+            ("General", "Window height"),
+            ("Bins and baseplates", "Head diameter"),
+            ("Labels", "Text colour"),
+            ("Shadow boxes", "Photo paper"),
+        ] {
+            harness.get_by_label(page).click();
+            harness.run();
+            let bar = scroll_bar(&harness).expect(page);
+            assert!(bar.top() >= before[1].bottom() && bar.bottom() <= before[2].top());
+            assert!(control(&harness, last).bottom() > bar.bottom(), "{page}");
+            drag_scroll_bar(&mut harness, true);
+            assert!(control(&harness, last).bottom() <= bar.bottom(), "{page}");
+            drag_scroll_bar(&mut harness, false);
+            press_tab_until(&mut harness, last, egui::Modifiers::NONE);
+            let rect = control(&harness, last);
+            assert!(rect.bottom() <= bar.bottom(), "{page} {rect:?} {bar:?}");
+            assert_eq!(places(&harness), before, "{page}");
         }
     }
 
@@ -1483,10 +1719,10 @@ mod tests {
         // The square beside it does not make the scoop jump when it is taken.
         let [x, y] = after.position.map(|v| v as f32 * scale);
         let square = plan.center() + egui::vec2(x, 21.0 - y);
-        drag(&mut harness, square, egui::vec2(0.0, 8.0));
+        drag(&mut harness, square, egui::vec2(0.0, 4.0));
         let wider = items(&harness)[1].clone();
         let added = wider.finger_scoop.unwrap().width - after.finger_scoop.unwrap().width;
-        assert!((added - 16.0 / f64::from(scale)).abs() < 1.0, "{added}");
+        assert!((added - 8.0 / f64::from(scale)).abs() < 1.0, "{added}");
     }
 
     #[test]
