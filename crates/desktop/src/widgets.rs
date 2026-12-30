@@ -1,6 +1,8 @@
 //! Controls that look the same all over the window. They come in two layouts: rows
 //! in cards for a sidebar, and one after another in lines for a small window.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui::{
     self, Align, AsIdSalt, Color32, CornerRadius, Layout, Response, RichText, Stroke, Ui,
 };
@@ -249,6 +251,47 @@ fn field_with_width(
             .inner
     });
     cell.inner
+}
+
+/// Space between a number box and the buttons beside it.
+const STEP_GAP: f32 = 2.0;
+
+/// A box for a whole number, between buttons that change it by one. `size` is for all
+/// of this, and `name` tells screen readers what the buttons change.
+pub fn stepper(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut u32,
+    range: RangeInclusive<u32>,
+    size: egui::Vec2,
+) -> Response {
+    let name = name.to_lowercase();
+    let (min, max) = (*range.start(), *range.end());
+    let number = egui::vec2(size.x - 2.0 * (size.y + STEP_GAP), size.y);
+    let row = ui.horizontal(|ui| {
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing.x = STEP_GAP;
+        // The usual padding and least width would make these wider than asked for.
+        spacing.button_padding.x = 3.0;
+        spacing.interact_size.x = number.x;
+        if step_button(ui, "−", &format!("Decrease {name}"), *value > min, size.y) {
+            *value -= 1;
+        }
+        let number = ui.add_sized(number, egui::DragValue::new(value).range(range));
+        if step_button(ui, "+", &format!("Increase {name}"), *value < max, size.y) {
+            *value += 1;
+        }
+        number
+    });
+    row.inner
+}
+
+/// A square button with a sign on it. Returns true if it was clicked.
+fn step_button(ui: &mut Ui, sign: &str, name: &str, is_enabled: bool, size: f32) -> bool {
+    let button = egui::Button::new(sign).min_size(egui::Vec2::splat(size));
+    let response = ui.add_enabled(is_enabled, button);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, is_enabled, name));
+    response.clicked()
 }
 
 /// A switch with its name, which is part of what can be clicked.

@@ -29,6 +29,7 @@ There will not be a command-line version.
 - **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
 - Uses one high contrast theme, whatever the system theme is: near-white text on dark blue-grey, with rounded controls. Yellow is for what is chosen or switched on, the text and outline of the control that is hovered or focused, and the outline of a box being typed in. Text has a contrast of at least 7:1 (WCAG AAA) and other parts of controls at least 3:1. Disabled controls are dimmed.
 - Makes hollow bins, [shadow boxes](#shadow-box) and baseplates, chosen with a row of buttons. It asks for length × width × height in units, using number boxes, and starts with a 1 × 1 × 3 bin.
+- Each of these boxes is between a **−** and a **+** button, which change the size by one unit. A button is disabled at the smallest or largest size. Screen readers get names such as "Increase length". The boxes in the settings do not have these buttons.
 - Bins have a **Stacking lip** switch, which starts on, and **Label tab** and **Scoop** switches, which do not.
 - Switching **Scoop** on shows a box for its radius, which starts at 10 mm. The most allowed depends on the height of the bin, and a lower bin makes a larger scoop smaller until the bin is made higher again.
 - Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** switch of their own, which starts off.

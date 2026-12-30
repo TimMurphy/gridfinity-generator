@@ -24,7 +24,7 @@ use crate::slicer;
 use crate::theme;
 use crate::widgets::{
     choices, colour_box, field, is_pressed_once, is_sidebar, main_button, scrolling, section,
-    sidebar, switch,
+    sidebar, stepper, switch,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -335,7 +335,8 @@ impl App {
                         ui.label("×");
                     }
                     field(ui, name, |ui| {
-                        ui.add(egui::DragValue::new(value).range(range))
+                        // Just wide enough for the largest size.
+                        stepper(ui, name, value, range, egui::vec2(72.0, 20.0))
                     });
                 }
                 ui.label("units");
@@ -720,10 +721,9 @@ fn size_card(ui: &mut egui::Ui, sizes: Vec<Size<'_>>) {
         ui.columns(sizes.len(), |columns| {
             for (ui, (name, value, range)) in columns.iter_mut().zip(sizes) {
                 let label = ui.label(format!("{name} in units"));
-                let size = [ui.available_width(), 30.0];
+                let size = egui::vec2(ui.available_width(), 30.0);
                 ui.style_mut().drag_value_text_style = egui::TextStyle::Heading;
-                let number = ui.add_sized(size, egui::DragValue::new(value).range(range));
-                number.labelled_by(label.id);
+                stepper(ui, name, value, range, size).labelled_by(label.id);
             }
         });
     });
@@ -807,7 +807,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use gridfinity::{LabelTab, Side, TabPosition, TabText, TextStyle};
 
@@ -1406,6 +1406,77 @@ mod tests {
     }
 
     #[test]
+    fn buttons_change_a_size_by_one() {
+        for size in [SMALLEST, egui::vec2(1280.0, 800.0)] {
+            let mut harness = harness(App::default());
+            harness.set_size(size);
+            harness.run();
+            let mut press = |name: &str| {
+                harness.get_by_label(name).click();
+                harness.run();
+                let BinUnits {
+                    length,
+                    width,
+                    height,
+                } = harness.state().units;
+                [length, width, height]
+            };
+            assert_eq!(press("Increase length"), [2, 1, 3]);
+            assert_eq!(press("Increase width"), [2, 2, 3]);
+            assert_eq!(press("Increase height"), [2, 2, 4]);
+            assert_eq!(press("Increase height"), [2, 2, 5]);
+            assert_eq!(press("Decrease length"), [1, 2, 5]);
+            assert_eq!(press("Decrease width"), [1, 1, 5]);
+            assert_eq!(press("Decrease height"), [1, 1, 4]);
+
+            harness.get_by_label("Baseplate").click();
+            harness.run();
+            harness.get_by_label("Increase width");
+            assert!(harness.query_by_label("Increase height").is_none());
+        }
+    }
+
+    #[test]
+    fn size_buttons_are_disabled_at_the_limits() {
+        let mut harness = harness(App::default());
+        let between = BinUnits {
+            length: 2,
+            width: 2,
+            height: 3,
+        };
+        for (units, can_decrease, can_increase) in [
+            (BinUnits::MIN, false, true),
+            (between, true, true),
+            (MAX_UNITS, true, false),
+        ] {
+            harness.state_mut().units = units;
+            harness.run();
+            for name in ["length", "width", "height"] {
+                for (verb, is_enabled) in [("Decrease", can_decrease), ("Increase", can_increase)] {
+                    let name = format!("{verb} {name}");
+                    let button = harness.get_by_label(&name).accesskit_node();
+                    assert_eq!(button.is_disabled(), !is_enabled, "{name} {units:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_size_button_changes_the_number_being_typed() {
+        for (button, expected) in [("Increase length", 6), ("Decrease length", 4)] {
+            let mut harness = harness(App::default());
+            let role = egui::accesskit::Role::SpinButton;
+            harness.get_by_role_and_label(role, "Length").click();
+            harness.run();
+            harness.event(egui::Event::Text("5".to_owned()));
+            harness.run();
+            harness.get_by_label(button).click();
+            harness.run();
+            assert_eq!(harness.state().units.length, expected);
+        }
+    }
+
+    #[test]
     fn every_control_fits_in_the_smallest_sidebar() {
         for (mut harness, last) in with_every_control() {
             // Too long for the bin, which adds a message.
@@ -1832,6 +1903,7 @@ mod tests {
             harness.get_by_role_and_label(role, "Length"),
             harness.get_by_role_and_label(role, "Width"),
             harness.get_by_role_and_label(role, "Height"),
+            harness.get_by_label("Increase height"),
             harness.get_by_label("units"),
             harness.get_by_label("Stacking lip"),
             harness.get_by_label("Label tab"),
@@ -1850,6 +1922,27 @@ mod tests {
                 rect.right() <= SMALLEST.x && rect.bottom() <= 252.0,
                 "{rect:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_largest_sizes_stay_on_one_line_in_the_smallest_window() {
+        let mut app = app_with_font();
+        app.units = MAX_UNITS;
+        // Enough controls for a scroll bar, which leaves less width.
+        app.label.show_all_for_test();
+        let mut harness = harness(app);
+        harness.set_size(SMALLEST_WINDOW);
+        harness.run();
+        assert!(scroll_bar(&harness).is_some());
+        let role = egui::accesskit::Role::SpinButton;
+        for name in ["Length", "Width", "Height"] {
+            // Also while typing.
+            harness.get_by_role_and_label(role, name).click();
+            harness.run();
+            let first = harness.get_by_label("Decrease length").rect();
+            let last = harness.get_by_label("units").rect();
+            assert_eq!(first.center().y, last.center().y, "{name}");
         }
     }
 
