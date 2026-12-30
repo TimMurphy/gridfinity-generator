@@ -1,5 +1,6 @@
 //! The controls for a shadow box: a solid bin with pockets for items.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
@@ -157,7 +158,7 @@ impl ShadowForm {
                 .on_hover_text("Put items on white A4 or Letter paper, and take a photo from straight above that shows all of the paper")
                 .clicked()
             {
-                self.start_loading(ui.ctx().clone());
+                self.start_loading(ui.ctx().clone(), dialog::ask_for_photo);
             }
             millimetres_box(ui, "Clearance", &mut self.clearance, CLEARANCES)
                 .on_hover_text("Space round every item");
@@ -177,6 +178,30 @@ impl ShadowForm {
         if self.import.is_none() {
             self.show_item(ui, units);
         }
+    }
+
+    /// Why a photo cannot be dropped at the moment. Opening it would lose what was
+    /// done with another one.
+    pub fn why_no_drop(&self) -> Option<&'static str> {
+        if self.import.is_some() {
+            Some(
+                "Another photo is being checked. Add its items to the shadow box first, or cancel it.",
+            )
+        } else if self.loading.is_some() {
+            Some("Another photo is being opened.")
+        } else {
+            None
+        }
+    }
+
+    /// Opens a photo that was dropped on the window.
+    pub fn open_dropped(&mut self, ctx: egui::Context, path: PathBuf) {
+        self.start_loading(ctx, || Ok(Some(path)));
+    }
+
+    /// Sets why the last photo could not be used, if there is a reason.
+    pub fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
     }
 
     /// Says why the last photo could not be used.
@@ -308,6 +333,8 @@ impl ShadowForm {
         }
         if let Some(choice) = choice {
             self.import = None;
+            // This can only be about another photo that was dropped meanwhile.
+            self.error = None;
             if let Choice::Add(shapes) = choice {
                 self.add(shapes, units, lip);
             }
@@ -715,35 +742,49 @@ impl ShadowForm {
         }
     }
 
-    fn start_loading(&mut self, ctx: egui::Context) {
+    /// Reads a photo on another thread, which can first wait for the user to choose it.
+    fn start_loading(
+        &mut self,
+        ctx: egui::Context,
+        choose: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) {
         let (sender, receiver) = channel();
         self.loading = Some(receiver);
         self.error = None;
         thread::spawn(move || {
             let _repaint = RepaintOnDrop(ctx);
             let sender = sender;
-            let path = dialog::ask_for_photo();
-            let loaded = path.and_then(|path| path.map(|path| load(&path)).transpose());
+            let loaded = choose().and_then(|path| path.map(|path| load(&path)).transpose());
             // Sending only fails if the app has closed.
             let _ = sender.send(loaded);
         });
     }
 
-    /// Takes in a photo that has been read. Call this for every frame.
-    pub fn check_loading(&mut self) {
+    /// Takes in a photo that has been read, and returns whether there was one. Call
+    /// this for every frame.
+    pub fn check_loading(&mut self) -> bool {
         let Some(receiver) = &self.loading else {
-            return;
+            return false;
         };
-        match receiver.try_recv() {
-            Ok(Ok(Some(loaded))) => self.open(loaded),
-            Ok(Ok(None)) => {}
-            Ok(Err(message)) => self.error = Some(message),
-            Err(TryRecvError::Empty) => return,
+        let loaded = match receiver.try_recv() {
+            Ok(loaded) => loaded,
+            Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => {
-                self.error = Some("Reading the photo stopped unexpectedly.".to_owned());
+                Err("Reading the photo stopped unexpectedly.".to_owned())
             }
-        }
+        };
         self.loading = None;
+        // This also clears any error about a photo that was dropped meanwhile.
+        self.error = None;
+        match loaded {
+            Ok(Some(loaded)) => {
+                self.open(loaded);
+                return true;
+            }
+            Ok(None) => {}
+            Err(message) => self.error = Some(message),
+        }
+        false
     }
 
     fn open(&mut self, loaded: Loaded) {
@@ -864,14 +905,11 @@ impl ShadowForm {
         self.import.as_ref().map(|import| import.settings)
     }
 
-    pub fn fail_for_test(&mut self, message: &str) {
-        self.error = Some(message.to_owned());
-    }
-
-    pub fn cancel_loading_for_test(&mut self) {
+    /// Waits for a photo, or anything else that can come of opening one.
+    pub fn load_for_test(&mut self) -> std::sync::mpsc::Sender<Photo> {
         let (sender, receiver) = channel();
-        sender.send(Ok(None)).unwrap();
         self.loading = Some(receiver);
+        sender
     }
 
     pub fn items(&self) -> &[Item] {

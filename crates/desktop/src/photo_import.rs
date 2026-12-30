@@ -25,6 +25,13 @@ pub struct Loaded {
 /// Reads a photo the right way up. Returns a message to show the user if it
 /// cannot be read.
 pub fn load(path: &Path) -> Result<Loaded, String> {
+    // Windows says that access to a folder is denied, and a pipe could wait for ever.
+    if path.metadata().is_ok_and(|file| !file.is_file()) {
+        return Err(format!(
+            "{} is not a file. Photos can be JPEG, PNG or WebP.",
+            path.display()
+        ));
+    }
     let read = || -> image::ImageResult<DynamicImage> {
         let reader = ImageReader::open(path)?.with_guessed_format()?;
         let mut decoder = reader.into_decoder()?;
@@ -437,6 +444,11 @@ pub mod tests {
         })
     }
 
+    /// Writes a photo that can be read.
+    pub fn save_picture(path: &Path) {
+        picture().save(path).unwrap();
+    }
+
     pub fn loaded() -> Loaded {
         let picture = picture();
         let pixels = picture.pixels().map(|p| p.0).collect();
@@ -681,10 +693,13 @@ pub mod tests {
         let folder = TempDir::new("not-a-photo");
         let path = folder.0.join("photo.heic");
         std::fs::write(&path, b"not a photo").unwrap();
-        let message = load(&path).err().unwrap();
-        assert!(
-            message.contains("Photos can be JPEG, PNG or WebP."),
-            "{message}"
-        );
+        for (path, reason) in [(&path, "Could not read"), (&folder.0, "is not a file")] {
+            let message = load(path).err().unwrap();
+            assert!(message.contains(reason), "{message}");
+            assert!(
+                message.contains("Photos can be JPEG, PNG or WebP."),
+                "{message}"
+            );
+        }
     }
 }
