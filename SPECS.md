@@ -473,7 +473,7 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 
 ## Releases
 
-- The first version was 0.0.1, which did not start on Windows without a graphics driver. 0.0.2 fixes that. The app and the library share one version, in `Cargo.toml`.
+- The first version was 0.0.1, which did not start on Windows without a graphics driver. 0.0.2 fixes that. The next one is 0.0.3. The app and the library share one version, in `Cargo.toml`.
 - A release is started by hand on GitHub, with its version. It stops if that is not the version in `Cargo.toml`, if it has been released already, or if it is not made from `main`.
 - Each release has a tag such as `v0.0.1`, checksums and one file for each system:
 
