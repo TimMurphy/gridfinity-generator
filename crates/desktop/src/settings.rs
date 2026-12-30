@@ -14,7 +14,7 @@ use gridfinity::{
 
 use crate::app::{Kind, MAX_UNITS};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
-use crate::part::Colours;
+use crate::part::{Colours, colour_code, read_colour};
 use crate::photo_import::{PhotoSettings, SENSITIVITIES};
 use crate::save::replace_file;
 use crate::shadow::{CLEARANCES, NewItems, WIDEST_SCOOP};
@@ -154,7 +154,7 @@ impl Value<'_> {
             Self::Switch(value) => if **value { "on" } else { "off" }.to_owned(),
             Self::Whole(value, _) => value.to_string(),
             Self::Number(value, _) => value.to_string(),
-            Self::Colour([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Self::Colour(value) => colour_code(**value),
             Self::Text(value, _) => value.trim().to_owned(),
             Self::Name(value) => value.name().to_owned(),
         }
@@ -184,14 +184,10 @@ impl Value<'_> {
                 *value = number.clamp(*range.start(), *range.end());
             }
             Self::Colour(value) => {
-                let digits = text
-                    .strip_prefix('#')
-                    .filter(|digits| digits.len() == 6 && !digits.starts_with('+'));
-                let Some(number) = digits.and_then(|d| u32::from_str_radix(d, 16).ok()) else {
+                let Some(colour) = read_colour(text) else {
                     return false;
                 };
-                let [_, r, g, b] = number.to_be_bytes();
-                *value = [r, g, b];
+                *value = colour;
             }
             Self::Text(value, longest) => {
                 *value = text

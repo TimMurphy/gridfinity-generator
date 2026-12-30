@@ -23,8 +23,7 @@ use crate::shadow::ShadowForm;
 use crate::slicer;
 use crate::theme;
 use crate::widgets::{
-    choices, colour_button, field, is_pressed_once, is_sidebar, main_button, section, sidebar,
-    switch,
+    choices, colour_box, field, is_pressed_once, is_sidebar, main_button, section, sidebar, switch,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -304,7 +303,9 @@ impl App {
         } else {
             ui.horizontal_wrapped(|ui| {
                 choices(ui, &mut self.kind, &KINDS);
-                colour_button(ui, "Colour", &mut self.colours.body);
+                field(ui, "Colour", |ui| {
+                    colour_box(ui, "colour", &mut self.colours.body)
+                });
             });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -321,7 +322,9 @@ impl App {
         }
         section(ui, "Details", |ui| {
             if is_sidebar {
-                colour_button(ui, "Colour", &mut self.colours.body);
+                field(ui, "Colour", |ui| {
+                    colour_box(ui, "colour", &mut self.colours.body)
+                });
             }
             self.show_details(ui);
         });
@@ -1907,6 +1910,55 @@ mod tests {
                 use_now.bottom() <= SMALLEST_WINDOW.y - 8.0,
                 "{page} {use_now:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_list_of_colours_fits_in_the_window() {
+        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            for (page, name) in [
+                (None, "Colour"),
+                (None, "Text colour"),
+                (Some("General"), "Colour"),
+                (Some("Labels"), "Text colour"),
+            ] {
+                let mut app = app_with_font();
+                app.label.show_all_for_test();
+                app.settings_dialog.is_open = page.is_some();
+                let mut harness = harness(app);
+                harness.set_size(size);
+                harness.run();
+                // The settings only move to the new middle in the next frame.
+                harness.run();
+                if let Some(page) = page {
+                    harness.get_by_label(page).click();
+                    harness.run();
+                }
+                let role = egui::accesskit::Role::ComboBox;
+                let boxes = harness.get_all_by_role_and_label(role, name);
+                // The one in the settings comes after the one behind them.
+                let list = boxes.last().unwrap();
+                let role = egui::accesskit::Role::Label;
+                let label = harness
+                    .get_all_by_role_and_label(role, name)
+                    .last()
+                    .unwrap();
+                let (label, rect) = (label.rect(), list.rect());
+                assert!(
+                    label.right() <= rect.left(),
+                    "{page:?} {name} {label:?} {rect:?}"
+                );
+                list.click();
+                harness.run();
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                for part in ["White", "Pink", "Code"] {
+                    let rect = harness.get_by_label(part).rect();
+                    assert!(
+                        window.contains_rect(rect),
+                        "{page:?} {name} {part} {rect:?}"
+                    );
+                }
+            }
         }
     }
 
