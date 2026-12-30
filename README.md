@@ -2,7 +2,7 @@
 
 A desktop app for generating [Gridfinity](https://gridfinity.xyz/) storage parts, written in Rust. It runs on Linux and Windows, with an untested version for macOS, and saves STL and 3MF files ready for 3D printing, or sends them straight to your slicer.
 
-It makes three kinds of part, at a size you choose and with a 3D preview:
+It makes three kinds of part, at a size you choose, with a 3D preview and roughly how much filament they need:
 
 - **Hollow bins**, with optional stacking lips, label tabs, scoops and magnet holes.
 - **Shadow boxes**: solid bins with a pocket for each of your tools, traced from photos of them on white A4 or Letter paper. Choose a photo, or drop it on the window. Pockets have finger scoops, and the bins can have stacking lips and magnet holes.

@@ -12,7 +12,8 @@ use crate::label;
 use crate::new_version::VersionCheck;
 use crate::photo_import::{PAPERS, SENSITIVITIES};
 use crate::settings::{
-    GAPS, Settings, VIEW_TILTS, VIEW_TURNS, WINDOW_HEIGHTS, WINDOW_WIDTHS, deepest_of_all,
+    DENSITIES, GAPS, INFILLS, Settings, VIEW_TILTS, VIEW_TURNS, WINDOW_HEIGHTS, WINDOW_WIDTHS,
+    deepest_of_all,
 };
 use crate::shadow::{CLEARANCES, WIDEST_SCOOP};
 use crate::theme;
@@ -169,6 +170,19 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     field(ui, "Colour", |ui| {
         colour_box(ui, "colour", &mut settings.colours.body)
     });
+    let hint = "For the rough weight beside the size of the part, which changes straight away";
+    let density = egui::DragValue::new(&mut settings.density)
+        .range(DENSITIES)
+        .speed(0.01)
+        .max_decimals(2)
+        .suffix(" g/cm³");
+    field(ui, "Filament density", |ui| ui.add(density))
+        .on_hover_text(format!("{hint}. PLA is about 1.24, and PETG about 1.27."));
+    let infill = egui::DragValue::new(&mut settings.infill)
+        .range(INFILLS)
+        .suffix("%");
+    field(ui, "Infill", |ui| ui.add(infill))
+        .on_hover_text(format!("{hint}. Your slicer has its own setting for it."));
     let [turn, tilt] = &mut settings.view;
     for (name, value, range) in [
         ("Preview turn", turn, VIEW_TURNS),
@@ -180,12 +194,6 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
             .suffix("°");
         field(ui, name, |ui| ui.add(number))
             .on_hover_text("Where the 3D preview is seen from. Reset view goes there.");
-    }
-    switch(ui, &mut settings.maximised, "Open maximised");
-    if !settings.maximised {
-        let [width, height] = &mut settings.window;
-        whole_box(ui, "Window width", width, WINDOW_WIDTHS);
-        whole_box(ui, "Window height", height, WINDOW_HEIGHTS);
     }
     let mut checks = settings.version_check == VersionCheck::On;
     let response = switch(ui, &mut checks, "Check for new versions");
@@ -199,6 +207,12 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     response.on_hover_text(
         "Asks GitHub each time the app opens. GitHub sees your IP address, and nothing else about you.",
     );
+    switch(ui, &mut settings.maximised, "Open maximised");
+    if !settings.maximised {
+        let [width, height] = &mut settings.window;
+        whole_box(ui, "Window width", width, WINDOW_WIDTHS);
+        whole_box(ui, "Window height", height, WINDOW_HEIGHTS);
+    }
 }
 
 fn parts(ui: &mut egui::Ui, settings: &mut Settings) {

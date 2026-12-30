@@ -40,6 +40,7 @@ There will not be a command-line version.
 - Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
 - Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip, and any label tab or raised text above it.
+- Shows about how much filament the part needs beside its size, such as "about 23 g". See [Filament needed](#filament-needed).
 - Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
@@ -85,6 +86,17 @@ There will not be a command-line version.
 - **Delete all items** empties the box. **Undo delete** puts back what was deleted last, whether that was one item or all of them.
 - Items are not kept when the app closes.
 
+### Filament needed
+
+- The weight is an estimate from the mesh, as only a slicer knows exactly. Everything less than 1 mm below a surface counts as solid, which is about two lines along the sides and four or five layers at the top and bottom. The infill percentage applies to the rest.
+- Walls under 2 mm thick, such as those of bins, are solid, and plastic near two surfaces is only counted once. The estimate is never more than the weight of the solid part.
+- The infill starts at 15% and can be 0 to 100%. The density starts at 1.24 g/cm³, for PLA, and can be 0.3 to 10 g/cm³. Both are settings. They only change this figure, not the files or the slicer.
+- It is in whole grams, or in tenths of a kilogram from 1,000 g. Text on a label is included, at the same density.
+- It is worked out in the background after the preview is ready, which takes about half a second for the largest parts. Until then it says "about … g", never the weight of the part before.
+- The solid part is measured at 40,000 points under the surface, which are always the same ones, so a part always gets the same figure.
+- PrusaSlicer 2.7.2 was used to check it, with 0.45 mm lines, 0.2 mm layers, two lines along the sides, five layers at the top and four at the bottom. At 15% infill, the estimates for five hollow bins and two shadow boxes are within 3%, and those for four baseplates are 5 to 11% low, probably because slicers also print narrow strips solid. A 1 × 1 × 3 bin is 10.7 g, and 10.9 g in PrusaSlicer. Labels with text, parts over 4 units long and other slicers have not been compared.
+- Not included: supports, brims, purging between colours, and slicer settings with more or fewer solid lines or layers.
+
 ### Send to slicer
 
 - A **Send to slicer** button opens the part in the slicer registered on the system, without a save dialog. That is the default app for 3MF files, whichever slicer it is. The app has no list of slicers and no setting of its own.
@@ -103,14 +115,15 @@ There will not be a command-line version.
 - A **Settings** button beside **Help**, or Ctrl+comma, opens the settings over the rest of the window. Every value that the app starts with has a setting. Limits, such as the largest bin, do not.
 - There are four pages:
 
-| Page                | Settings                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| General             | Kind of part, length, width, height, colour, starting view of the preview, opening maximised or else the size of the window, checking for new versions |
-| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                          |
-| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                 |
-| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices           |
+| Page                | Settings                                                                                                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General             | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window, checking for new versions |
+| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                                                    |
+| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                                           |
+| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices                                     |
 
 - Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
+- The filament density and the infill have no controls in the window. They change the weight beside the size straight away, even while the settings are open.
 - **Use now** also changes the controls in the window to the settings. Items in a shadow box stay as they are, and a photo that is open changes too.
 - **Copy from window** changes the settings to what the controls in the window are.
 - **Restore original** changes every setting on all pages back to what it is in a new installation. It leaves out whether to [check for new versions](#new-versions), as that is an answer from the user and not a starting value.

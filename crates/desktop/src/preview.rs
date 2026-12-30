@@ -1,11 +1,12 @@
 use std::f32::consts::FRAC_PI_2;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use eframe::egui;
 use eframe::egui::epaint::ViewportInPixels;
 use eframe::egui_wgpu::{self, wgpu};
+use gridfinity::Filling;
 
 use crate::part::{Colours, Part};
 use crate::renderer::{Camera, Renderer, Scene, Triangles};
@@ -34,6 +35,8 @@ pub struct Preview {
 struct Model {
     part: Part,
     triangles: Arc<Triangles>,
+    /// Empty until it is worked out, which can take longer than building the part.
+    filling: Arc<OnceLock<Filling>>,
 }
 
 impl Preview {
@@ -97,6 +100,13 @@ impl Preview {
         }
     }
 
+    /// Roughly how a slicer fills the part, or `None` while that is worked out.
+    pub fn filling(&mut self, ctx: &egui::Context, part: &Part) -> Option<Filling> {
+        self.update_model(ctx, part);
+        let model = self.shown.as_ref().filter(|model| model.part == *part)?;
+        model.filling.get().copied()
+    }
+
     pub fn reset_view(&mut self) {
         self.view = self.start;
     }
@@ -155,11 +165,26 @@ impl Preview {
         thread::spawn(move || {
             // Repaints even if building the part panics. The sender is dropped
             // first, so that the window then sees that it has gone.
-            let _repaint = RepaintOnDrop(ctx);
+            let _repaint = RepaintOnDrop(ctx.clone());
             let sender = sender;
-            let triangles = Arc::new(Triangles::new(&part.pieces()));
+            let pieces = part.pieces();
+            let filling = Arc::default();
+            let when_done = Arc::downgrade(&filling);
+            let model = Model {
+                part,
+                triangles: Arc::new(Triangles::new(&pieces)),
+                filling,
+            };
             // Sending only fails if the app has closed.
-            let _ = sender.send(Model { part, triangles });
+            let _ = sender.send(model);
+            ctx.request_repaint();
+            // Nothing is left to fill in if another part has replaced this one.
+            if when_done.strong_count() > 0 {
+                let filling = pieces.filling();
+                if let Some(when_done) = when_done.upgrade() {
+                    let _ = when_done.set(filling);
+                }
+            }
         });
     }
 }
@@ -466,6 +491,7 @@ mod tests {
         let model = |part: Part| Model {
             triangles: Arc::new(Triangles::new(&part.pieces())),
             part,
+            filling: Arc::default(),
         };
         let (sender, receiver) = channel();
         let mut preview = Preview {
