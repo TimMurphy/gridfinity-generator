@@ -44,17 +44,18 @@ pub struct NamedMesh<'a> {
 /// become parts of one object, so that slicers keep them together but can print
 /// each in its own colour. There has to be at least one.
 pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
-    write(parts, true, writer)
+    write_3mf_objects(&[parts], writer)
 }
 
-/// Like [`write_3mf`], but every mesh becomes an object of its own, which slicers can
-/// put on different plates. They keep their places beside each other.
-pub fn write_3mf_objects(objects: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
-    write(objects, false, writer)
-}
-
-fn write(parts: &[NamedMesh<'_>], are_together: bool, writer: impl Write + Seek) -> io::Result<()> {
-    if parts.is_empty() {
+/// Like [`write_3mf`], but with several objects, which slicers can put on different
+/// plates. Each has its own parts, and the name of the first one. They keep their places
+/// beside each other.
+pub fn write_3mf_objects<'a>(
+    objects: &[impl AsRef<[NamedMesh<'a>]>],
+    writer: impl Write + Seek,
+) -> io::Result<()> {
+    let objects: Vec<_> = objects.iter().map(AsRef::as_ref).collect();
+    if objects.is_empty() || objects.iter().any(|parts| parts.is_empty()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "no parts to write",
@@ -65,7 +66,7 @@ fn write(parts: &[NamedMesh<'_>], are_together: bool, writer: impl Write + Seek)
     for (name, contents) in [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", RELATIONSHIPS),
-        ("3D/3dmodel.model", &model_xml(parts, are_together)),
+        ("3D/3dmodel.model", &model_xml(&objects)),
     ] {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(contents.as_bytes())?;
@@ -73,7 +74,8 @@ fn write(parts: &[NamedMesh<'_>], are_together: bool, writer: impl Write + Seek)
     zip.finish()?.flush()
 }
 
-fn model_xml(parts: &[NamedMesh<'_>], are_together: bool) -> String {
+fn model_xml(objects: &[&[NamedMesh<'_>]]) -> String {
+    let parts = objects.concat();
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
@@ -83,10 +85,10 @@ fn model_xml(parts: &[NamedMesh<'_>], are_together: bool) -> String {
     );
     // Writing to a string cannot fail.
     // All resources share one series of numbers.
-    let colours = parts.len() + 2;
+    let colours = parts.len() + objects.len() + 1;
     if parts.iter().any(|part| part.colour.is_some()) {
         let _ = writeln!(xml, r#"<basematerials id="{colours}">"#);
-        for part in parts {
+        for part in &parts {
             let name = escaped(part.name);
             let [r, g, b] = part.colour.unwrap_or([255; 3]);
             let _ = writeln!(
@@ -117,14 +119,22 @@ fn model_xml(parts: &[NamedMesh<'_>], are_together: bool) -> String {
         }
         xml.push_str("</triangles>\n</mesh>\n</object>\n");
     }
-    let mut printed = 1..=parts.len();
-    if are_together && parts.len() > 1 {
-        let whole = parts.len() + 1;
-        printed = whole..=whole;
-        let name = escaped(parts[0].name);
+    // An object with one part needs nothing else. The others go after all parts.
+    let mut printed = Vec::with_capacity(objects.len());
+    let mut first = 1;
+    for (i, object) in objects.iter().enumerate() {
+        let ids = first..first + object.len();
+        first = ids.end;
+        if object.len() == 1 {
+            printed.push(ids.start);
+            continue;
+        }
+        let whole = parts.len() + 1 + i;
+        printed.push(whole);
+        let name = escaped(object[0].name);
         let _ = writeln!(xml, r#"<object id="{whole}" name="{name}" type="model">"#);
         xml.push_str("<components>\n");
-        for id in 1..whole {
+        for id in ids {
             let _ = writeln!(xml, r#"<component objectid="{id}"/>"#);
         }
         xml.push_str("</components>\n</object>\n");

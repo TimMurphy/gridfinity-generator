@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use gridfinity::{NamedMesh, write_3mf, write_3mf_objects};
+use gridfinity::{NamedMesh, write_3mf_objects};
 
 use crate::part::{Colours, Part, Pieces};
 
@@ -43,28 +43,22 @@ pub fn save_part(
     let mut contents = Cursor::new(Vec::new());
     match format {
         Format::Stl => part.mesh().write_stl(&mut contents),
-        Format::ThreeMf if matches!(part, Part::Baseplate(_, Some(_))) => {
-            let pieces = part.baseplate_pieces();
-            let objects = pieces.iter().map(|(name, mesh)| NamedMesh {
-                name,
-                mesh,
-                colour: Some(colours.body),
+        Format::ThreeMf => {
+            let objects = part.objects();
+            let objects = objects.iter().map(|(name, Pieces { body, text })| {
+                let mut meshes = vec![NamedMesh {
+                    name,
+                    mesh: body,
+                    colour: Some(colours.body),
+                }];
+                meshes.extend(text.iter().map(|text| NamedMesh {
+                    name: "Text",
+                    mesh: text,
+                    colour: Some(colours.text),
+                }));
+                meshes
             });
             write_3mf_objects(&objects.collect::<Vec<_>>(), &mut contents)
-        }
-        Format::ThreeMf => {
-            let Pieces { body, text } = part.pieces();
-            let mut meshes = vec![NamedMesh {
-                name: part.name(),
-                mesh: &body,
-                colour: Some(colours.body),
-            }];
-            meshes.extend(text.iter().map(|text| NamedMesh {
-                name: "Text",
-                mesh: text,
-                colour: Some(colours.text),
-            }));
-            write_3mf(&meshes, &mut contents)
         }
     }
     .and_then(|()| replace_file(&target, contents.get_ref()))
@@ -138,24 +132,30 @@ mod tests {
     use super::*;
     use crate::temp_dir::TempDir;
 
-    const BIN: Part = Part::Bin(BinOptions {
-        units: BinUnits {
-            length: 2,
-            width: 1,
-            height: 4,
+    const BIN: Part = Part::Bin(
+        BinOptions {
+            units: BinUnits {
+                length: 2,
+                width: 1,
+                height: 4,
+            },
+            stacking_lip: true,
+            label_tab: None,
+            scoop: None,
+            magnet: None,
         },
-        stacking_lip: true,
-        label_tab: None,
-        scoop: None,
-        magnet: None,
-    });
-    const OTHER_BIN: Part = Part::Bin(BinOptions {
-        units: BinUnits::MIN,
-        stacking_lip: false,
-        label_tab: None,
-        scoop: None,
-        magnet: None,
-    });
+        None,
+    );
+    const OTHER_BIN: Part = Part::Bin(
+        BinOptions {
+            units: BinUnits::MIN,
+            stacking_lip: false,
+            label_tab: None,
+            scoop: None,
+            magnet: None,
+        },
+        None,
+    );
 
     #[test]
     fn saves_the_chosen_bin() {
@@ -236,11 +236,13 @@ mod tests {
             match format {
                 Format::Stl => part.mesh().write_stl(&mut expected).unwrap(),
                 Format::ThreeMf => {
-                    let pieces = part.baseplate_pieces();
-                    let objects = [0, 1].map(|i| NamedMesh {
-                        name: &pieces[i].0,
-                        mesh: &pieces[i].1,
-                        colour: Some([255; 3]),
+                    let pieces = part.objects();
+                    let objects = [0, 1].map(|i| {
+                        [NamedMesh {
+                            name: &pieces[i].0,
+                            mesh: &pieces[i].1.body,
+                            colour: Some([255; 3]),
+                        }]
                     });
                     write_3mf_objects(&objects, &mut expected).unwrap();
                 }

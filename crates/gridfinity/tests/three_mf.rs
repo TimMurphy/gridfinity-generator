@@ -197,10 +197,12 @@ fn several_objects_are_printed_apart() {
     for (mesh, x) in meshes.iter_mut().zip([-68.0, 25.75]) {
         mesh.vertices.iter_mut().for_each(|vertex| vertex[0] += x);
     }
-    let objects = [("First", &meshes[0]), ("Second", &meshes[1])].map(|(name, mesh)| NamedMesh {
-        name,
-        mesh,
-        colour: Some([255, 128, 0]),
+    let objects = [("First", &meshes[0]), ("Second", &meshes[1])].map(|(name, mesh)| {
+        [NamedMesh {
+            name,
+            mesh,
+            colour: Some([255, 128, 0]),
+        }]
     });
     let mut file = Cursor::new(Vec::new());
     write_3mf_objects(&objects, &mut file).unwrap();
@@ -223,7 +225,48 @@ fn several_objects_are_printed_apart() {
 }
 
 #[test]
+fn each_object_can_have_parts() {
+    let meshes = [foot(), plate()];
+    let part = |name, mesh| NamedMesh {
+        name,
+        mesh,
+        colour: Some([1, 2, 3]),
+    };
+    let objects = [
+        vec![part("One", &meshes[0])],
+        vec![part("Two", &meshes[0]), part("Text", &meshes[1])],
+        vec![part("Three", &meshes[1]), part("Text", &meshes[0])],
+    ];
+    let mut file = Cursor::new(Vec::new());
+    write_3mf_objects(&objects, &mut file).unwrap();
+    let xml = read_part(&mut ZipArchive::new(file).unwrap(), "3D/3dmodel.model");
+    let document = Document::parse(&xml).unwrap();
+    let name = |id: Option<&str>| {
+        let mut objects = all(&document, "object");
+        let object = objects.find(|object| object.attribute("id") == id);
+        object.unwrap().attribute("name").unwrap()
+    };
+    let printed: Vec<_> = all(&document, "item")
+        .map(|item| name(item.attribute("objectid")))
+        .collect();
+    assert_eq!(printed, ["One", "Two", "Three"]);
+    let parts: Vec<_> = all(&document, "component")
+        .map(|part| name(part.attribute("objectid")))
+        .collect();
+    assert_eq!(parts, ["Two", "Text", "Three", "Text"]);
+
+    // Nothing shares its number.
+    let all_ids = all(&document, "object").chain(all(&document, "basematerials"));
+    let ids: Vec<_> = all_ids.map(|node| node.attribute("id")).collect();
+    assert_eq!(ids.len(), 5 + 2 + 1);
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
+}
+
+#[test]
 fn a_file_needs_a_part() {
+    let without_parts: [&[NamedMesh<'_>]; 1] = [&[]];
+    let error = write_3mf_objects(&without_parts, Cursor::new(Vec::new())).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     let error = write_3mf(&[], Cursor::new(Vec::new())).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
