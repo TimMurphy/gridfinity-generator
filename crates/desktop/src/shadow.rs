@@ -14,7 +14,7 @@ use crate::app::{MAX_UNITS, millimetres, millimetres_box};
 use crate::dialog;
 use crate::photo_import::{Choice, Loaded, PhotoImport, PhotoSettings, is_inside, load};
 use crate::preview::RepaintOnDrop;
-use crate::widgets::{field, half_row, section, switch};
+use crate::widgets::{field, half_row, number_box, section, switch};
 
 /// The longest and widest finger scoops that the app offers.
 const LONGEST_SCOOP: f64 = 500.0;
@@ -56,8 +56,6 @@ type Photo = Result<Option<Loaded>, String>;
 
 pub struct ShadowForm {
     items: Vec<Item>,
-    /// The items that were deleted last, and their places in the list.
-    deleted: Vec<(usize, Item)>,
     /// What the plan shows, which is slow to work out for every frame.
     planned: Vec<Planned>,
     selected: Option<usize>,
@@ -100,7 +98,6 @@ impl Default for ShadowForm {
     fn default() -> Self {
         Self {
             items: Vec::new(),
-            deleted: Vec::new(),
             planned: Vec::new(),
             selected: None,
             clearance: 0.5,
@@ -162,17 +159,12 @@ impl ShadowForm {
             }
             millimetres_box(ui, "Clearance", &mut self.clearance, CLEARANCES)
                 .on_hover_text("Space round every item");
-            if self.import.is_some() || (self.items.is_empty() && self.deleted.is_empty()) {
+            if self.import.is_some() || self.items.is_empty() {
                 return;
             }
-            let size = half_row(ui);
-            let button = egui::Button::new("Delete all items").min_size(size);
-            if ui.add_enabled(!self.items.is_empty(), button).clicked() {
+            let button = egui::Button::new("Delete all items").min_size(half_row(ui));
+            if ui.add(button).clicked() {
                 self.delete(0..self.items.len());
-            }
-            let button = egui::Button::new("Undo delete").min_size(size);
-            if ui.add_enabled(!self.deleted.is_empty(), button).clicked() {
-                self.undo_delete();
             }
         });
         if self.import.is_none() {
@@ -300,25 +292,39 @@ impl ShadowForm {
         }
     }
 
-    /// Takes items out of the box. Only the last ones can be put back.
+    /// Takes items out of the box.
     fn delete(&mut self, places: std::ops::Range<usize>) {
-        let first = places.start;
-        let items = self.items.drain(places);
-        self.deleted = items
-            .enumerate()
-            .map(|(i, item)| (first + i, item))
-            .collect();
+        self.items.drain(places);
         self.selected = None;
         self.dragging = None;
     }
 
-    fn undo_delete(&mut self) {
-        for (place, item) in std::mem::take(&mut self.deleted) {
-            // There may be fewer items than there were.
-            let place = place.min(self.items.len());
-            self.items.insert(place, item);
-            self.selected = Some(place);
+    /// Changes all items at once. This selects the first one that is different, or
+    /// `selected` if there are more or fewer.
+    pub fn replace_items(&mut self, items: Vec<Item>, selected: Option<usize>) {
+        if items.len() == self.items.len() {
+            let mut pairs = items.iter().zip(&self.items);
+            let changed = pairs.position(|(new, old)| new != old);
+            self.selected = changed.or(self.selected);
+        } else {
+            self.selected = selected;
         }
+        self.items = items;
+        self.dragging = None;
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    /// The place of the selected item in the list.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// Whether a photo is being checked.
+    pub fn has_photo(&self) -> bool {
+        self.import.is_some()
     }
 
     /// Fills `ui` with the photo being checked. Returns false if there is none.
@@ -880,7 +886,7 @@ fn move_scoop(item: &mut Item, to: [f64; 2]) {
 /// A labelled box for an angle.
 fn degrees_box(ui: &mut egui::Ui, name: &str, turn: &mut f64) -> egui::Response {
     let mut value = *turn;
-    let number = egui::DragValue::new(&mut value).max_decimals(1).suffix("°");
+    let number = number_box(&mut value, 1).suffix("°");
     let response = field(ui, name, |ui| ui.add(number));
     if response.changed() {
         *turn = value.rem_euclid(360.0);
@@ -910,9 +916,5 @@ impl ShadowForm {
         let (sender, receiver) = channel();
         self.loading = Some(receiver);
         sender
-    }
-
-    pub fn items(&self) -> &[Item] {
-        &self.items
     }
 }

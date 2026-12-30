@@ -150,9 +150,10 @@ impl Topic {
                     "Arrow keys:",
                     "go through the items in the plan of a shadow box, once Tab has reached it.",
                 ),
+                ("Delete or Backspace:", "deletes the selected item."),
                 (
-                    "Delete or Backspace:",
-                    "deletes the selected item. Undo delete puts it back.",
+                    "Ctrl+Z:",
+                    "undoes the last change to the part, and Ctrl+Shift+Z or Ctrl+Y redoes it. On a Mac, press Command instead of Ctrl.",
                 ),
                 (
                     "Ctrl+S:",

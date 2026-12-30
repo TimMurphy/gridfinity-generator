@@ -9,6 +9,7 @@ mod dialog;
 mod drawer;
 mod fonts;
 mod help;
+mod history;
 mod label;
 mod new_version;
 mod part;
@@ -20,6 +21,7 @@ mod settings;
 mod settings_dialog;
 mod shadow;
 mod slicer;
+mod snapshot;
 #[cfg(test)]
 mod temp_dir;
 mod theme;
