@@ -7,8 +7,8 @@ use std::f64::consts::TAU;
 
 use common::*;
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, LabelTab, MAGNET_HOLE_OFFSET, Magnet,
-    Mesh, Side, TabPosition, baseplate, hollow_bin,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, LabelTab, MAGNET_HOLE_OFFSET,
+    Magnet, Mesh, Side, TabPosition, baseplate, hollow_bin,
 };
 
 const SIZES: [(u32, u32); 5] = [(1, 1), (3, 1), (1, 2), (2, 2), (4, 3)];
@@ -46,6 +46,7 @@ fn bin((length, width): (u32, u32), magnet: Option<Magnet>) -> BinOptions {
 fn plate((length, width): (u32, u32), magnet: Option<Magnet>) -> BaseplateOptions {
     BaseplateOptions {
         units: BaseplateUnits { length, width },
+        edging: Edging::NONE,
         magnet,
         screw: None,
     }

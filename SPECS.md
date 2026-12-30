@@ -35,13 +35,14 @@ There will not be a command-line version.
 - Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** switch of their own, which starts off.
 - Bins and baseplates have a **Magnet holes** switch, which starts off. Switching it on shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
 - Baseplates also have a **Screw holes** switch, which starts off. Switching it on shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
+- Baseplates have a **Fit to drawer** switch as well. See [Fit to drawer](#fit-to-drawer).
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
 - A colour is chosen from a list of 12 that filament often comes in, each with its name and a square of the colour: white, grey, black, brown, red, orange, yellow, green, light blue, blue, purple and pink. A box at the bottom of the list takes a code such as `#FF8000` for any other colour, with or without the `#`. The colour changes as soon as the code is complete. The closed list shows the name, or the code if the colour is not in the list.
 - Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
-- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's.
-- Shows the outside size of the part, to the nearest 0.01 mm. The height includes the stacking lip, and any label tab or raised text above it.
+- Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's. Edging for a drawer can bring a baseplate of 23 units to just under 1,008 mm.
+- Shows the outside size of the part, to the nearest 0.01 mm, in smaller text if there is little space beside it. The height includes the stacking lip, and any label tab or raised text above it.
 - Shows about how much filament the part needs beside its size, such as "about 23 g". See [Filament needed](#filament-needed).
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Baseplates with edging have their outside size right after the units, such as `baseplate-4x3-199x149mm.stl`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
@@ -97,6 +98,17 @@ There will not be a command-line version.
 - PrusaSlicer 2.7.2 was used to check it, with 0.45 mm lines, 0.2 mm layers, two lines along the sides, five layers at the top and four at the bottom. At 15% infill, the estimates for five hollow bins and two shadow boxes are within 3%, and those for four baseplates are 5 to 11% low, probably because slicers also print narrow strips solid. A 1 × 1 × 3 bin is 10.7 g, and 10.9 g in PrusaSlicer. Labels with text, parts over 4 units long and other slicers have not been compared.
 - Not included: supports, brims, purging between colours, and slicer settings with more or fewer solid lines or layers.
 
+### Fit to drawer
+
+Makes a baseplate for the inside length and width of a drawer, in millimetres.
+
+- As many whole units are used as fit. The rest is filled with [edging](#edging), so that the baseplate does not slide. The boxes for the length and width in units show the result, and cannot be changed meanwhile. The units that were chosen come back when this is switched off.
+- **Space to leave** is how much smaller the baseplate is than the drawer, in total in each direction, so that it goes in easily. It starts at 1 mm, and can be 0 to 20 mm.
+- **Length edging** is on both sides, or only on the left or right. **Width edging** is on both sides, or only at the front or back. Both start on both sides, which get the same width.
+- The length and width of the drawer start at 200 and 150 mm, and can be 10 to 2,000 mm. Typed sizes count to the nearest 0.01 mm.
+- If not even one unit fits in a direction, a message says how large the drawer has to be, and the baseplate cannot be saved or sent. The preview then shows one unit in that direction.
+- If more than 23 units would fit in a direction, the baseplate is 23 units long or wide, without edging in that direction, and a message says that it does not fill the drawer.
+
 ### Send to slicer
 
 - A **Send to slicer** button opens the part in the slicer registered on the system, without a save dialog. That is the default app for 3MF files, whichever slicer it is. The app has no list of slicers and no setting of its own.
@@ -113,14 +125,15 @@ There will not be a command-line version.
 ### Settings
 
 - A **Settings** button beside **Help**, or Ctrl+comma, opens the settings over the rest of the window. Every value that the app starts with has a setting. Limits, such as the largest bin, do not.
-- There are four pages:
+- There are five pages:
 
-| Page                | Settings                                                                                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| General             | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window |
-| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                         |
-| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                |
-| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices          |
+| Page         | Settings                                                                                                                                              |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General      | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window |
+| Bins         | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, which baseplates and shadow boxes share                       |
+| Baseplates   | Fit to drawer, the size of the drawer, space to leave, sides with edging, screw holes and the size of the screw                                       |
+| Labels       | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                |
+| Shadow boxes | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices          |
 
 - Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
 - The filament density and the infill have no controls in the window. They change the weight beside the size straight away, even while the settings are open.
@@ -305,6 +318,15 @@ An open frame with a socket for every grid square. It has no floor, unless it ha
 
 - The clearance keeps feet off the table, so that they rest on the upper slopes.
 - The ridge between two sockets is 0.25 mm taller than the space between two feet of a larger bin. The published dimensions have the same overlap. That part of the ridge is 0.5 mm wide or less, so it may not print fully, and a larger bin may sit up to 0.25 mm high.
+
+#### Edging
+
+Optional solid strips along the sides of a baseplate, outside the grid squares. Each side has its own width. The app only uses them to [fit a drawer](#fit-to-drawer).
+
+- Edging is as high as the baseplate, including any floor for magnets or screws, and joined to it along its whole length. Bins stay inside their grid squares, so they do not touch it.
+- The outside corners keep their radius of 4 mm.
+- There is no least width. Thin edging cannot come loose, as it only makes the outer wall of the baseplate thicker. If it is narrower than a printed line, the slicer leaves out the top of it.
+- The baseplate is centred with its edging, so the grid is not in the middle if opposite sides differ.
 
 ### Magnet holes
 

@@ -129,7 +129,7 @@ fn cache_folder() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BaseplateOptions, BaseplateUnits};
+    use gridfinity::{BaseplateOptions, BaseplateUnits, Edging};
 
     use super::*;
     use crate::temp_dir::TempDir;
@@ -139,6 +139,7 @@ mod tests {
             length: 2,
             width: 1,
         },
+        edging: Edging::NONE,
         magnet: None,
         screw: None,
     });

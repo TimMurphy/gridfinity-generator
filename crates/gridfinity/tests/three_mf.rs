@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Mesh, NamedMesh, baseplate, foot,
-    hollow_bin, write_3mf,
+    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Mesh, NamedMesh, baseplate,
+    foot, hollow_bin, write_3mf,
 };
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
@@ -32,6 +32,7 @@ fn plate() -> Mesh {
             length: 3,
             width: 2,
         },
+        edging: Edging::NONE,
         magnet: None,
         screw: None,
     })

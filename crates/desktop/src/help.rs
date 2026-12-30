@@ -61,7 +61,7 @@ impl Topic {
                 ),
                 (
                     "Label tab:",
-                    "a shelf for text along one side. The text is a separate part in 3MF files, so it can have its own colour. Bins only stack on a recessed tab.",
+                    "a shelf for text along one side, which has its own colour in 3MF files. Bins only stack on a recessed tab.",
                 ),
                 (
                     "Scoop:",
@@ -69,7 +69,11 @@ impl Topic {
                 ),
                 (
                     "Magnet holes:",
-                    "four in each grid square, in bins and baseplates. Type the size of the magnet, as the hole is made a little larger. Magnets need glue.",
+                    "four in each grid square, made a little larger than the magnet size you type. Magnets need glue.",
+                ),
+                (
+                    "Fit to drawer:",
+                    "makes a baseplate fill a drawer, with edging beside the units.",
                 ),
                 (
                     "Screw holes:",

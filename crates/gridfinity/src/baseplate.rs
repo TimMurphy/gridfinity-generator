@@ -42,10 +42,32 @@ pub struct BaseplateUnits {
     pub width: u32,
 }
 
+/// Solid strips along the sides of a baseplate, as wide as given in millimetres and
+/// as high as the baseplate. They fill a drawer that is not a whole number of grid
+/// squares.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Edging {
+    pub left: f64,
+    pub right: f64,
+    pub front: f64,
+    pub back: f64,
+}
+
+impl Edging {
+    pub const NONE: Self = Self {
+        left: 0.0,
+        right: 0.0,
+        front: 0.0,
+        back: 0.0,
+    };
+}
+
 /// A choice of baseplate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BaseplateOptions {
     pub units: BaseplateUnits,
+    /// Added outside the grid squares.
+    pub edging: Edging,
     /// Adds a floor with four holes for magnets of this size in every socket,
     /// open at the top. This makes the baseplate higher.
     pub magnet: Option<Magnet>,
@@ -59,9 +81,15 @@ impl BaseplateOptions {
     pub fn outside_size(self) -> [f64; 3] {
         let across = |units| f64::from(units) * GRID_PITCH;
         let BaseplateUnits { length, width } = self.units;
+        let Edging {
+            left,
+            right,
+            front,
+            back,
+        } = self.edging;
         [
-            across(length),
-            across(width),
+            left + across(length) + right,
+            front + across(width) + back,
             self.floor() + BASEPLATE_HEIGHT,
         ]
     }
@@ -75,18 +103,25 @@ impl BaseplateOptions {
     }
 }
 
-/// A frame that holds bins in place, with a socket for every grid square. It is
-/// centred on the Z axis and stands on `z = 0`. The sockets have no floor, unless
+/// A frame that holds bins in place, with a socket for every grid square and any
+/// edging round them. All of it together is centred on the Z axis, and it stands on
+/// `z = 0`. The sockets have no floor, unless
 /// there are holes for magnets or screws.
 ///
 /// # Panics
 ///
-/// Panics if either size is zero.
+/// Panics if either size is zero, or if any edging is less than zero.
 pub fn baseplate(options: &BaseplateOptions) -> Mesh {
     let units = options.units;
     assert!(
         units.length >= 1 && units.width >= 1,
         "a baseplate must be at least 1x1 units"
+    );
+    let edging = options.edging;
+    let strips = [edging.left, edging.right, edging.front, edging.back];
+    assert!(
+        strips.iter().all(|&strip| strip >= 0.0),
+        "edging cannot be less than zero"
     );
     const WAIST: f64 = RADIUS - UPPER_CHAMFER;
     const BOTTOM: f64 = WAIST - LOWER_CHAMFER;
@@ -155,10 +190,19 @@ pub fn baseplate(options: &BaseplateOptions) -> Mesh {
     grid.fill_gaps(&mut surface, 0.0, RADIUS, Facing::Down);
     grid.fill_gaps(&mut surface, top, RADIUS, Facing::Up);
 
-    let bottom = grid.outer_ring(&mut surface, 0.0, RADIUS);
-    let top = grid.outer_ring(&mut surface, top, RADIUS);
-    surface.join(&bottom, &top);
-    surface.into_mesh()
+    let [bottom, outer_bottom] = grid.edged_rings(&mut surface, 0.0, RADIUS, edging);
+    let [top, outer_top] = grid.edged_rings(&mut surface, top, RADIUS, edging);
+    surface.join(&bottom, &outer_bottom);
+    surface.join(&outer_bottom, &outer_top);
+    surface.join(&outer_top, &top);
+
+    let mut mesh = surface.into_mesh();
+    // The grid is centred so far, which is not the middle if the edging differs.
+    for [x, y, _] in &mut mesh.vertices {
+        *x += (edging.left - edging.right) / 2.0;
+        *y += (edging.front - edging.back) / 2.0;
+    }
+    mesh
 }
 
 /// The openings in the floor of a socket centred on zero, anticlockwise. They

@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 
 use common::*;
 use gridfinity::{
-    BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, FOOT_HEIGHT,
+    BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, FOOT_HEIGHT,
     FOOT_SIZE, GRID_PITCH, STACKING_LIP_HEIGHT, UNIT_HEIGHT, WALL_THICKNESS, baseplate, foot,
     hollow_bin,
 };
@@ -217,6 +217,7 @@ fn bins_must_have_space_inside() {
 const fn plate(length: u32, width: u32) -> BaseplateOptions {
     BaseplateOptions {
         units: BaseplateUnits { length, width },
+        edging: Edging::NONE,
         magnet: None,
         screw: None,
     }

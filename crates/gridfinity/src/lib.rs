@@ -3,6 +3,7 @@
 //! All dimensions are in millimetres, with Z pointing up.
 
 mod baseplate;
+mod drawer;
 mod filament;
 mod flat;
 mod foot;
@@ -23,7 +24,8 @@ mod text;
 mod three_mf;
 mod walls;
 
-pub use baseplate::{BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, baseplate};
+pub use baseplate::{BASEPLATE_HEIGHT, BaseplateOptions, BaseplateUnits, Edging, baseplate};
+pub use drawer::{Drawer, LengthEdging, WidthEdging};
 pub use filament::Filling;
 pub use foot::{FOOT_HEIGHT, FOOT_SIZE, foot};
 pub use grid::GRID_PITCH;
