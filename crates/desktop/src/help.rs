@@ -145,6 +145,10 @@ impl Topic {
                     "Delete or Backspace:",
                     "deletes the selected item. Undo delete puts it back.",
                 ),
+                (
+                    "Ctrl+S:",
+                    "does the same as Save STL. On a Mac, press Command+S.",
+                ),
                 ("F1:", "opens and closes this help. Esc closes it too."),
                 (
                     "Ctrl+comma:",

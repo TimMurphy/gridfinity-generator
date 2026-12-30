@@ -41,6 +41,7 @@ There will not be a command-line version.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
+- Ctrl+S, or Command+S on a Mac, does the same as **Save STL**. It does nothing while that button is disabled, or while the help or the settings cover it.
 - Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available. The message that a part was saved or sent goes away when the part changes. If it was changed before the save finished, the message says so. Errors stay until the next save.
 
 ### Label controls

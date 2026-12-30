@@ -13,6 +13,10 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 ///
 /// Only one dialog may be open at a time.
 pub fn ask_where_to_save(file_name: &str, format: Format) -> Result<Option<PathBuf>, String> {
+    // Tests must not open a real dialog, as nobody would close it.
+    if cfg!(test) {
+        return Err(format!("No dialog in tests for {file_name}"));
+    }
     take_error();
     let path = rfd::FileDialog::new()
         .set_title(format!("Save {}", format.name()))
