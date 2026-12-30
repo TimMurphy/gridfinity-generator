@@ -144,6 +144,26 @@ pub fn dialog(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bo
     response.inner || response.should_close()
 }
 
+/// Shows a message over the whole window, including any dialog. Everything behind it
+/// still works.
+pub fn window_message(ctx: &egui::Context, text: &str, colour: Color32) {
+    let window = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("window message"))
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let painter = ctx.layer_painter(ui.layer_id());
+            painter.rect_filled(window, 0.0, Color32::from_black_alpha(180));
+            let stroke = egui::Stroke::new(3.0, colour);
+            painter.rect_stroke(window.shrink(8.0), 10.0, stroke, egui::StrokeKind::Inside);
+            theme::card().inner_margin(DIALOG_MARGIN).show(ui, |ui| {
+                ui.set_max_width(window.width() - 6.0 * DIALOG_MARGIN);
+                ui.label(RichText::new(text).size(20.0).color(colour));
+            });
+        });
+}
+
 /// Whether a key went down. Holding it sends more events, which do not count.
 pub fn is_pressed_once(
     ctx: &egui::Context,
