@@ -1,5 +1,6 @@
 use eframe::egui::{
-    Color32, Context, CornerRadius, Frame, Margin, Stroke, Theme, Ui, Visuals, style::WidgetVisuals,
+    Color32, Context, CornerRadius, Frame, Margin, Stroke, Theme, Ui, Visuals,
+    style::{ScrollStyle, WidgetVisuals},
 };
 
 /// Behind everything, and behind the part in the preview.
@@ -30,6 +31,7 @@ pub const ROUNDING: u8 = 6;
 pub fn apply(ctx: &Context) {
     ctx.set_theme(Theme::Dark);
     ctx.set_visuals_of(Theme::Dark, visuals());
+    ctx.all_styles_mut(|style| style.spacing.scroll = scroll_bars());
 }
 
 /// A rounded box for a group of controls.
@@ -52,6 +54,18 @@ pub fn make_roomy(ui: &mut Ui) {
     spacing.item_spacing = [8.0, 5.0].into();
     spacing.button_padding = [8.0, 3.0].into();
     spacing.interact_size = [64.0, 24.0].into();
+}
+
+/// Scroll bars that show whenever there is something to scroll, and are wide enough to
+/// drag.
+fn scroll_bars() -> ScrollStyle {
+    ScrollStyle {
+        bar_width: 10.0,
+        handle_min_length: 24.0,
+        // The colours of text, as the others hardly show.
+        foreground_color: true,
+        ..ScrollStyle::solid()
+    }
 }
 
 fn visuals() -> Visuals {

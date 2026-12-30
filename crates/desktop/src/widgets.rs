@@ -1,7 +1,9 @@
 //! Controls that look the same all over the window. They come in two layouts: rows
 //! in cards for a sidebar, and one after another in lines for a small window.
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Response, RichText, Stroke, Ui};
+use eframe::egui::{
+    self, Align, AsIdSalt, Color32, CornerRadius, Layout, Response, RichText, Stroke, Ui,
+};
 
 use crate::part::{colour_code, read_colour};
 use crate::theme;
@@ -34,19 +36,97 @@ pub fn rows(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Space above and below what scrolls, for the outline of a button, which goes outside
+/// it.
+const SCROLL_MARGIN: i8 = 2;
+
+/// Shows controls that scroll if they need more than this height, with a bar to drag.
+/// Moving to a control with the keyboard scrolls to it. `name` keeps the place, so it
+/// must be different for whatever can be shown instead.
+pub fn scrolling<R>(
+    ui: &mut Ui,
+    name: impl AsIdSalt,
+    height: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .max_height(height)
+        .auto_shrink([false, true])
+        .content_margin(egui::Margin::symmetric(0, SCROLL_MARGIN))
+        .show(ui, |ui| {
+            let layer = ui.layer_id();
+            let count = |v: &egui::ViewportState| v.this_pass.widgets.get_layer(layer).count();
+            let before = ui.ctx().viewport(count);
+            let inner = add(ui);
+            scroll_to_focus(ui, before);
+            inner
+        })
+        .inner
+}
+
+/// Scrolls to the control that has the keyboard, if it is new. It has to come after
+/// the first `before` in this layer.
+fn scroll_to_focus(ui: &Ui, before: usize) {
+    let id = ui.scope_id().with("focus");
+    let focus = ui.memory(|memory| memory.focused());
+    let last = ui.data_mut(|data| std::mem::replace(data.get_temp_mut_or_default(id), focus));
+    let Some(focus) = focus.filter(|_| focus != last) else {
+        return;
+    };
+    let rect = ui.ctx().viewport(|viewport| {
+        let widgets = &viewport.this_pass.widgets;
+        let (layer, place) = widgets.order(focus)?;
+        let is_here = layer == ui.layer_id() && place >= before;
+        widgets.get(focus).filter(|_| is_here).map(|w| w.rect)
+    });
+    if let Some(rect) = rect {
+        // Past the edges, where controls are faded.
+        ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, 16.0)), None);
+    }
+}
+
+/// The least space between a dialog and what is in it.
+const DIALOG_MARGIN: f32 = 16.0;
+
+/// Shows the part of a [`dialog`] that scrolls if the window is too low for it. It gets
+/// at least `height` if there is space, so that what is below stays in place. `below` is
+/// the height of that.
+pub fn dialog_page(
+    ui: &mut Ui,
+    name: impl AsIdSalt,
+    height: f32,
+    below: f32,
+    add: impl FnOnce(&mut Ui),
+) {
+    /// Between the dialog and the edges of the window.
+    const OUTSIDE: f32 = 8.0;
+
+    let above = ui.min_rect().height() + ui.spacing().item_spacing.y;
+    let around = 2.0 * (OUTSIDE + DIALOG_MARGIN + 1.0);
+    let space = ui.ctx().content_rect().height() - around - above - below;
+    // What `ui` has available depends on the last height of the dialog.
+    let area = egui::vec2(ui.available_width(), space);
+    let area = egui::Rect::from_min_size(ui.cursor().min, area);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        scrolling(ui, name, space, |ui| {
+            ui.set_min_height(height.min(space - 2.0 * f32::from(SCROLL_MARGIN)));
+            add(ui);
+        });
+    });
+}
+
 /// Shows something over the rest of the window, with a title and a button to close
 /// it. Returns true once it should close.
 pub fn dialog(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bool {
     /// The most width that is easy to read.
     const WIDTH: f32 = 600.0;
-    /// The least space between it and the edges of the window.
-    const MARGIN: f32 = 16.0;
 
     let modal = egui::Modal::new(egui::Id::unique(title))
-        .frame(theme::card().inner_margin(MARGIN))
+        .frame(theme::card().inner_margin(DIALOG_MARGIN))
         .backdrop_color(Color32::from_black_alpha(180));
     let response = modal.show(ctx, |ui| {
-        let space = ctx.content_rect().width() - 4.0 * MARGIN;
+        let space = ctx.content_rect().width() - 4.0 * DIALOG_MARGIN;
         ui.set_width(space.min(WIDTH));
         theme::make_roomy(ui);
         let is_closed = ui
