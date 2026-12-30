@@ -395,7 +395,14 @@ impl App {
 
     fn save_button(&mut self, ui: &mut egui::Ui, format: Format, size: egui::Vec2) {
         let button = egui::Button::new(format!("Save {}…", format.name())).min_size(size);
-        if ui.add_enabled(self.is_free(), button).clicked() {
+        let is_free = self.is_free();
+        let is_clicked = ui.add_enabled(is_free, button).clicked();
+        // The keys must not save while the help or the settings cover the button.
+        let is_shortcut = format == Format::Stl
+            && is_free
+            && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
+            && is_pressed_once(ui.ctx(), egui::Modifiers::COMMAND, egui::Key::S);
+        if is_clicked || is_shortcut {
             self.start_save(ui.ctx().clone(), format);
         }
     }
@@ -1622,6 +1629,66 @@ mod tests {
             ..app
         };
         (harness(app), sender)
+    }
+
+    fn press_save(harness: &mut Harness<'_, App>) {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        harness.run();
+    }
+
+    /// Waits for a save to get as far as its dialog, which tests do not open.
+    fn wait_for_dialog(harness: &mut Harness<'_, App>, file_name: &str) {
+        let message = format!("No dialog in tests for {file_name}");
+        for _ in 0..1000 {
+            harness.run();
+            if harness.query_by_label(&message).is_some() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the save did not get to its dialog in time");
+    }
+
+    #[test]
+    fn ctrl_s_saves_an_stl_file() {
+        for size in [SMALLEST, egui::vec2(1280.0, 800.0)] {
+            let mut harness = harness(App::default());
+            harness.set_size(size);
+            harness.run();
+            press_save(&mut harness);
+            wait_for_dialog(&mut harness, "bin-1x1x3.stl");
+        }
+
+        // The button works while a photo is being checked, so the keys do too.
+        let mut harness = shadow_box();
+        press_save(&mut harness);
+        wait_for_dialog(&mut harness, "shadow-box-1x1x3-no-lip.stl");
+    }
+
+    #[test]
+    fn ctrl_s_does_nothing_while_the_button_is_covered() {
+        for name in ["Help", "Settings"] {
+            let mut harness = harness(App::default());
+            harness.get_by_label(name).click();
+            harness.run();
+            press_save(&mut harness);
+            assert!(harness.state().written.is_none(), "{name}");
+
+            harness.key_press(egui::Key::Escape);
+            harness.run();
+            press_save(&mut harness);
+            wait_for_dialog(&mut harness, "bin-1x1x3.stl");
+        }
+    }
+
+    #[test]
+    fn ctrl_s_does_nothing_while_the_button_is_disabled() {
+        let (mut harness, sender) = saving();
+        press_save(&mut harness);
+        // A second save would have replaced the first one.
+        sender.send(Some(Ok("Saved bin.stl".to_owned()))).unwrap();
+        harness.run();
+        harness.get_by_label("Saved bin.stl");
     }
 
     #[test]
