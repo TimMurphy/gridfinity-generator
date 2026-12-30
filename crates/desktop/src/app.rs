@@ -213,6 +213,8 @@ impl App {
             kind: self.kind,
             units: self.units,
             colours: self.colours,
+            density: self.settings.density,
+            infill: self.settings.infill,
             maximised: self.settings.maximised,
             window: self.settings.window,
             view: self.settings.view,
@@ -252,6 +254,8 @@ impl App {
             let part = self.part();
             ui.horizontal(|ui| {
                 ui.label(format!("Size: {}", size_text(&part)));
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                self.show_weight(ui, &part, font);
                 let end = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
@@ -290,6 +294,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(size_text(&part)).size(18.0))
                     .on_hover_text("Outside length, width and height");
+                self.show_weight(ui, &part, egui::FontId::proportional(18.0));
                 let end = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
@@ -579,6 +584,21 @@ impl App {
         }
     }
 
+    /// Shows roughly how much filament the part needs, once that has been worked out.
+    fn show_weight(&mut self, ui: &mut egui::Ui, part: &Part, font: egui::FontId) {
+        let Settings {
+            density, infill, ..
+        } = self.settings;
+        let filling = self.preview.filling(ui.ctx(), part);
+        let volume = filling.map(|filling| filling.volume(f64::from(infill) / 100.0));
+        // There are 1,000 cubic millimetres in a cubic centimetre.
+        let weight = volume.map(|volume| volume / 1000.0 * density);
+        let text = egui::RichText::new(weight_text(weight)).font(font);
+        ui.label(text.color(theme::QUIET)).on_hover_text(format!(
+            "Filament needed, with {infill}% infill and {density} g/cm³. Change these in the settings. Your slicer gives a better figure."
+        ));
+    }
+
     /// Says so if a size is not as asked for. This goes below the buttons, so that
     /// they do not move.
     fn show_size_message(&mut self, ui: &mut egui::Ui, part: &Part) {
@@ -814,6 +834,17 @@ fn size_text(part: &Part) -> String {
     format!("{length} × {width} × {height} mm")
 }
 
+/// A rough weight in whole grams, or in tenths of a kilogram.
+fn weight_text(grams: Option<f64>) -> String {
+    match grams.map(f64::round) {
+        // This keeps its place, as it only takes a moment.
+        None => "about … g".to_owned(),
+        Some(grams) if grams < 1.0 => "less than 1 g".to_owned(),
+        Some(grams) if grams < 1000.0 => format!("about {grams} g"),
+        Some(grams) => format!("about {:.1} kg", grams / 1000.0),
+    }
+}
+
 /// A labelled box for typing a size to the nearest hundredth.
 pub fn millimetres_box(
     ui: &mut egui::Ui,
@@ -907,6 +938,78 @@ mod tests {
 
         harness.get_by_label("Size: 125.5 × 83.5 × 31.55 mm");
         assert_eq!(harness.state().part().file_stem(), "bin-3x2x4");
+    }
+
+    /// Waits for the weight of the part, as it is worked out on another thread.
+    fn weight(harness: &mut Harness<'_, App>) -> String {
+        for _ in 0..1000 {
+            harness.run();
+            let text = harness.get_by_label_contains("about ").value();
+            let text = text.expect("the weight has no text");
+            if !text.contains('…') {
+                return text;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the weight was not worked out in time");
+    }
+
+    #[test]
+    fn the_weight_goes_with_the_part_and_the_settings() {
+        for size in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            let mut harness = harness(App::default());
+            harness.set_size(size);
+            // PrusaSlicer needs 10.9 g for this bin with 15% infill, and its volume is
+            // 14.7 cubic centimetres.
+            assert_eq!(weight(&mut harness), "about 11 g");
+            harness.state_mut().settings.infill = 100;
+            assert_eq!(weight(&mut harness), "about 18 g");
+            harness.state_mut().settings.density = 2.48;
+            assert_eq!(weight(&mut harness), "about 36 g");
+
+            // The old weight does not stay for even one frame.
+            harness.state_mut().units.height = 6;
+            harness.step();
+            harness.get_by_label("about … g");
+            let higher = weight(&mut harness);
+            assert_ne!(higher, "about 36 g");
+            harness.state_mut().units.height = 3;
+            assert_eq!(weight(&mut harness), "about 36 g");
+        }
+    }
+
+    #[test]
+    fn weights_are_round_numbers() {
+        for (grams, text) in [
+            (None, "about … g"),
+            (Some(0.4), "less than 1 g"),
+            (Some(1.4), "about 1 g"),
+            (Some(999.4), "about 999 g"),
+            (Some(999.6), "about 1.0 kg"),
+            (Some(12_345.0), "about 12.3 kg"),
+        ] {
+            assert_eq!(weight_text(grams), text);
+        }
+    }
+
+    #[test]
+    fn the_weight_has_space_beside_the_largest_size() {
+        let app = App {
+            units: MAX_UNITS,
+            ..App::default()
+        };
+        let mut harness = harness(app);
+        for window in [SMALLEST_WINDOW, SIDEBAR_FROM + egui::Vec2::splat(16.0)] {
+            harness.set_size(window);
+            harness.run();
+            let size = harness.get_by_label_contains("965.5 × 965.5").rect();
+            let weight = harness.get_by_label_contains("about ").rect();
+            let settings = harness.get_by_label("Settings").rect();
+            assert!(size.right() < weight.left(), "{size:?} {weight:?}");
+            // The longest weight is a little wider than while it is worked out.
+            assert!(weight.right() + 20.0 < settings.left(), "{weight:?}");
+            assert_eq!(size.height(), weight.height());
+        }
     }
 
     #[test]
@@ -2364,6 +2467,8 @@ mod tests {
         app.settings = Settings::default();
         let current = app.current();
         assert_eq!(current.new_items, Settings::default().new_items);
+        assert_eq!(current.density, Settings::default().density);
+        assert_eq!(current.infill, Settings::default().infill);
         assert_eq!(current.label, settings.label);
         app.use_settings();
         assert_eq!(app.current(), Settings::default());

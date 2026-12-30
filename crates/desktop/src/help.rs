@@ -39,7 +39,7 @@ impl Topic {
                 ),
                 (
                     "3. Switch on what you need.",
-                    "The preview shows exactly what will be printed.",
+                    "The preview shows exactly what will be printed. The weight above it is a rough estimate, for the filament and infill in the settings.",
                 ),
                 (
                     "4. Send it to your slicer, or save it.",

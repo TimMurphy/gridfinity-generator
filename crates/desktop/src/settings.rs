@@ -27,6 +27,10 @@ pub const WINDOW_WIDTHS: RangeInclusive<u32> = 480..=10_000;
 pub const WINDOW_HEIGHTS: RangeInclusive<u32> = 400..=10_000;
 /// Space between new items and past a new finger scoop, in millimetres.
 pub const GAPS: RangeInclusive<f64> = 0.0..=50.0;
+/// Grams in a cubic centimetre of filament, from foamed plastic to plastic with metal.
+pub const DENSITIES: RangeInclusive<f64> = 0.3..=10.0;
+/// How much of the inside of a part the slicer fills, as a percentage.
+pub const INFILLS: RangeInclusive<u32> = 0..=100;
 
 /// What everything starts as. To add a value, add it to [`Settings::each`] and to the
 /// dialog as well.
@@ -35,6 +39,10 @@ pub struct Settings {
     pub kind: Kind,
     pub units: BinUnits,
     pub colours: Colours,
+    /// Grams in a cubic centimetre of filament.
+    pub density: f64,
+    /// Percentage of the inside that the slicer fills.
+    pub infill: u32,
     pub maximised: bool,
     /// Width and height of a window that is not maximised.
     pub window: [u32; 2],
@@ -65,6 +73,9 @@ impl Default for Settings {
                 height: 3,
             },
             colours: Colours::default(),
+            // PLA.
+            density: 1.24,
+            infill: 15,
             maximised: true,
             window: [800, 600],
             view: [34.0, 43.0],
@@ -228,6 +239,8 @@ impl Settings {
                     height,
                 },
             colours: Colours { body, text },
+            density,
+            infill,
             maximised,
             window: [window_width, window_height],
             view: [turn, tilt],
@@ -283,6 +296,8 @@ impl Settings {
         visit("width", Whole(width, min.width..=max.width));
         visit("height", Whole(height, min.height..=max.height));
         visit("colour", Colour(body));
+        visit("filament density", Number(density, DENSITIES));
+        visit("infill", Whole(infill, INFILLS));
         visit("maximised", Switch(maximised));
         visit("window width", Whole(window_width, WINDOW_WIDTHS));
         visit("window height", Whole(window_height, WINDOW_HEIGHTS));
