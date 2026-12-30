@@ -9,7 +9,7 @@ use gridfinity::{
 };
 
 use crate::fonts::Fonts;
-use crate::widgets::{choices, colour_button, field, is_sidebar, toggles, wide_field};
+use crate::widgets::{choices, colour_box, field, is_sidebar, toggles, wide_field};
 
 /// The sizes of text offered, in millimetres. The largest is about as much as fits.
 pub const TEXT_SIZES: RangeInclusive<f64> = 1.0..=12.0;
@@ -120,7 +120,9 @@ impl LabelForm {
         };
         depth_box(ui, name, &mut choices.depth, deepest)
             .on_hover_text(format!("Up to {deepest} mm"));
-        colour_button(ui, "Text colour", colour);
+        wide_field(ui, "Text colour", |ui| {
+            colour_box(ui, "text colour", colour)
+        });
         self.load_font();
     }
 

@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Response, RichText, Stroke, Ui};
 
+use crate::part::{colour_code, read_colour};
 use crate::theme;
 
 /// Marks the area of the sidebar, for the controls in it.
@@ -305,15 +306,212 @@ pub fn main_button(ui: &mut Ui, is_enabled: bool, name: &str, size: egui::Vec2) 
     response
 }
 
-/// A labelled box that opens a colour picker.
-pub fn colour_button(ui: &mut Ui, name: &str, colour: &mut [u8; 3]) {
-    let button = field(ui, name, |ui| ui.color_edit_button_srgb(colour));
-    // egui's own outline would not show against the background.
-    let visuals = ui.style().interact(&button);
-    ui.painter().rect_stroke(
-        button.rect.expand(visuals.expansion),
-        CornerRadius::same(theme::ROUNDING),
-        visuals.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
+/// Colours that filament often comes in.
+const COMMON_COLOURS: [(&str, [u8; 3]); 12] = [
+    ("White", [255, 255, 255]),
+    ("Grey", [128, 128, 128]),
+    ("Black", [0, 0, 0]),
+    ("Brown", [121, 68, 36]),
+    ("Red", [208, 32, 32]),
+    ("Orange", [255, 128, 0]),
+    ("Yellow", [255, 214, 0]),
+    ("Green", [24, 140, 60]),
+    ("Light blue", [90, 180, 235]),
+    ("Blue", [20, 80, 200]),
+    ("Purple", [120, 50, 170]),
+    ("Pink", [245, 130, 175]),
+];
+
+/// The colour's name if it is a common one, and otherwise its code.
+fn colour_name(colour: [u8; 3]) -> String {
+    let common = COMMON_COLOURS.iter().find(|(_, value)| *value == colour);
+    common.map_or_else(|| colour_code(colour), |(name, _)| (*name).to_owned())
+}
+
+/// A small square of a colour, to put before its name.
+fn swatch([r, g, b]: [u8; 3]) -> egui::Atom<'static> {
+    egui::Atom::paint(egui::Vec2::splat(14.0), move |ui, args| {
+        ui.painter().rect(
+            args.rect,
+            3.0,
+            Color32::from_rgb(r, g, b),
+            Stroke::new(1.0, theme::OUTLINE),
+            egui::StrokeKind::Inside,
+        );
+    })
+}
+
+/// A list of common colours, with a box in it for the code of any other.
+/// `id` tells it from other lists near it.
+pub fn colour_box(ui: &mut Ui, id: &str, colour: &mut [u8; 3]) -> Response {
+    egui::ComboBox::from_id_salt(id)
+        .width(118.0)
+        .height(300.0)
+        .selected_text((swatch(*colour), colour_name(*colour)))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            if common_colours(ui, colour) | code_box(ui, colour) {
+                ui.close();
+            }
+        })
+        .response
+}
+
+/// Returns true if one was chosen.
+fn common_colours(ui: &mut Ui, colour: &mut [u8; 3]) -> bool {
+    let size = egui::vec2(100.0, ui.spacing().interact_size.y);
+    let mut is_chosen = false;
+    // Two columns, so that the list fits in the smallest window.
+    ui.horizontal(|ui| {
+        for column in COMMON_COLOURS.chunks(COMMON_COLOURS.len() / 2) {
+            ui.vertical(|ui| {
+                for &(name, value) in column {
+                    let content = (swatch(value), name, egui::Atom::grow());
+                    let option = egui::Button::selectable(*colour == value, content);
+                    if ui.add(option.min_size(size)).clicked() {
+                        *colour = value;
+                        is_chosen = true;
+                    }
+                }
+            });
+        }
+    });
+    is_chosen
+}
+
+/// A box for typing the code of a colour, which is used as soon as it is complete.
+/// Returns true if Enter was pressed after that.
+fn code_box(ui: &mut Ui, colour: &mut [u8; 3]) -> bool {
+    let id = ui.make_persistent_id("code");
+    // What is typed is kept until the box is left, as it may not be a code yet.
+    let typed = ui.data(|data| data.get_temp::<String>(id));
+    let is_typing = ui.memory(|memory| memory.has_focus(id));
+    let mut text = typed
+        .filter(|_| is_typing)
+        .unwrap_or_else(|| colour_code(*colour));
+    let response = ui
+        .horizontal(|ui| {
+            let label = ui.label("Code");
+            let edit = egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .desired_width(80.0);
+            ui.add(edit).labelled_by(label.id)
+        })
+        .inner
+        .on_hover_text("Such as #FF8000: two digits each for red, green and blue");
+    if response.gained_focus() {
+        // So that typing replaces the last code.
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let all = egui::text::CCursorRange::select_all_str(&text);
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), id);
+    }
+    let code = read_colour(&text);
+    if response.changed()
+        && let Some(code) = code
+    {
+        *colour = code;
+    }
+    ui.data_mut(|data| data.insert_temp(id, text));
+    response.lost_focus() && code.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    fn harness(colour: [u8; 3]) -> Harness<'static, [u8; 3]> {
+        Harness::builder().build_ui_state(
+            |ui, colour| {
+                theme::apply(ui.ctx());
+                field(ui, "Colour", |ui| colour_box(ui, "colour", colour));
+            },
+            colour,
+        )
+    }
+
+    fn open(harness: &mut Harness<'_, [u8; 3]>) {
+        let role = egui::accesskit::Role::ComboBox;
+        harness.get_by_role_and_label(role, "Colour").click();
+        harness.run();
+    }
+
+    /// What a screen reader says that the box holds.
+    fn shown(harness: &Harness<'_, [u8; 3]>) -> Option<String> {
+        let role = egui::accesskit::Role::ComboBox;
+        harness.get_by_role_and_label(role, "Colour").value()
+    }
+
+    /// Clicks the box for a code and types, which replaces what is in it.
+    fn type_code(harness: &mut Harness<'_, [u8; 3]>, code: &str) {
+        let role = egui::accesskit::Role::TextInput;
+        harness.get_by_role_and_label(role, "Code").click();
+        harness.run();
+        harness.event(egui::Event::Text(code.to_owned()));
+        harness.run();
+    }
+
+    #[test]
+    fn every_common_colour_can_be_chosen_by_name() {
+        let mut harness = harness([1, 2, 3]);
+        for (name, colour) in COMMON_COLOURS {
+            open(&mut harness);
+            harness.get_by_label(name).click();
+            harness.run();
+            assert_eq!(*harness.state(), colour, "{name}");
+            assert_eq!(shown(&harness).as_deref(), Some(name));
+            assert!(!egui::Popup::is_any_open(&harness.ctx), "{name}");
+        }
+    }
+
+    #[test]
+    fn other_colours_can_be_typed_as_a_code() {
+        let mut harness = harness([255; 3]);
+        open(&mut harness);
+        // Nothing changes until the code is complete.
+        type_code(&mut harness, "#FF80");
+        assert_eq!(*harness.state(), [255; 3]);
+        harness.event(egui::Event::Text("01".to_owned()));
+        harness.run();
+        assert_eq!(*harness.state(), [255, 128, 1]);
+        assert_eq!(shown(&harness).as_deref(), Some("#FF8001"));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert!(!egui::Popup::is_any_open(&harness.ctx));
+
+        // What makes no sense is dropped.
+        open(&mut harness);
+        type_code(&mut harness, "orange");
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(*harness.state(), [255, 128, 1]);
+        let role = egui::accesskit::Role::TextInput;
+        let code = harness.get_by_role_and_label(role, "Code").value();
+        assert_eq!(code.as_deref(), Some("#FF8001"));
+    }
+
+    #[test]
+    fn a_colour_can_be_chosen_with_the_keyboard() {
+        let mut harness = harness([255; 3]);
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        harness.key_press(egui::Key::Space);
+        harness.run();
+        let is_focused =
+            |harness: &Harness<'_, [u8; 3]>, name| harness.get_by_label(name).is_focused();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(is_focused(&harness, "Grey"));
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+        assert!(is_focused(&harness, "Black"));
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(shown(&harness).as_deref(), Some("Black"));
+    }
 }

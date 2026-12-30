@@ -36,6 +36,22 @@ impl Default for Colours {
     }
 }
 
+/// The code for a colour, such as `#FF8000`.
+pub fn colour_code([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// Reads a code such as `#FF8000`, in capitals or not. The `#` can be left out.
+pub fn read_colour(code: &str) -> Option<[u8; 3]> {
+    let code = code.trim();
+    let digits = code.strip_prefix('#').unwrap_or(code);
+    if digits.len() != 6 || digits.starts_with('+') {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
 impl Part {
     /// Outside length, width and height in millimetres.
     pub fn outside_size(&self) -> [f64; 3] {
@@ -169,5 +185,18 @@ mod tests {
         assert_eq!(for_file_name(" M3 × 10/12 \"Écrous\"… "), "M3-10-12-Écrous");
         assert_eq!(for_file_name("../.."), "");
         assert_eq!(for_file_name(&"ab ".repeat(50)).chars().count(), 38 + 2);
+    }
+
+    #[test]
+    fn colours_have_codes() {
+        assert_eq!(colour_code([255, 128, 0]), "#FF8000");
+        for code in ["#FF8000", "#ff8000", "FF8000", " #FF8000\n"] {
+            assert_eq!(read_colour(code), Some([255, 128, 0]), "{code}");
+        }
+        for wrong in [
+            "", "#", "#FF800", "#FF80000", "#+F8000", "#GG8000", "##FF800", "#é8000",
+        ] {
+            assert_eq!(read_colour(wrong), None, "{wrong}");
+        }
     }
 }

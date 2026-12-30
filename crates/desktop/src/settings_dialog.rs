@@ -15,7 +15,7 @@ use crate::settings::{
 };
 use crate::shadow::{CLEARANCES, WIDEST_SCOOP};
 use crate::theme;
-use crate::widgets::{choices, colour_button, dialog, field, main_button, rows, switch};
+use crate::widgets::{choices, colour_box, dialog, field, main_button, rows, switch, wide_field};
 
 /// Space that every page gets, so that the buttons stay in place.
 const HEIGHT: f32 = 215.0;
@@ -132,7 +132,9 @@ impl SettingsDialog {
         label::size_box(ui, &mut choices.size);
         label::depth_box(ui, "Text height", &mut choices.depth, deepest_of_all())
             .on_hover_text("Or the depth of engraved text. Some tabs allow less.");
-        colour_button(ui, "Text colour", &mut settings.colours.text);
+        wide_field(ui, "Text colour", |ui| {
+            colour_box(ui, "text colour", &mut settings.colours.text)
+        });
     }
 }
 
@@ -161,7 +163,9 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     ] {
         whole_box(ui, name, value, range);
     }
-    colour_button(ui, "Colour", &mut settings.colours.body);
+    field(ui, "Colour", |ui| {
+        colour_box(ui, "colour", &mut settings.colours.body)
+    });
     let [turn, tilt] = &mut settings.view;
     for (name, value, range) in [
         ("Preview turn", turn, VIEW_TURNS),

@@ -52,6 +52,10 @@ impl Topic {
             ],
             Self::Parts => &[
                 (
+                    "Colour:",
+                    "choose a common one from the list, or type a code such as #FF8000 in the box below it.",
+                ),
+                (
                     "Stacking lip:",
                     "a rim that holds another bin of the same length and width on top.",
                 ),
