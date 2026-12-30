@@ -44,6 +44,16 @@ pub struct NamedMesh<'a> {
 /// become parts of one object, so that slicers keep them together but can print
 /// each in its own colour. There has to be at least one.
 pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
+    write(parts, true, writer)
+}
+
+/// Like [`write_3mf`], but every mesh becomes an object of its own, which slicers can
+/// put on different plates. They keep their places beside each other.
+pub fn write_3mf_objects(objects: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Result<()> {
+    write(objects, false, writer)
+}
+
+fn write(parts: &[NamedMesh<'_>], are_together: bool, writer: impl Write + Seek) -> io::Result<()> {
     if parts.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -55,7 +65,7 @@ pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Resu
     for (name, contents) in [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", RELATIONSHIPS),
-        ("3D/3dmodel.model", &model_xml(parts)),
+        ("3D/3dmodel.model", &model_xml(parts, are_together)),
     ] {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(contents.as_bytes())?;
@@ -63,7 +73,7 @@ pub fn write_3mf(parts: &[NamedMesh<'_>], writer: impl Write + Seek) -> io::Resu
     zip.finish()?.flush()
 }
 
-fn model_xml(parts: &[NamedMesh<'_>]) -> String {
+fn model_xml(parts: &[NamedMesh<'_>], are_together: bool) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
@@ -107,13 +117,14 @@ fn model_xml(parts: &[NamedMesh<'_>]) -> String {
         }
         xml.push_str("</triangles>\n</mesh>\n</object>\n");
     }
-    let mut printed = parts.len();
-    if parts.len() > 1 {
-        printed += 1;
+    let mut printed = 1..=parts.len();
+    if are_together && parts.len() > 1 {
+        let whole = parts.len() + 1;
+        printed = whole..=whole;
         let name = escaped(parts[0].name);
-        let _ = writeln!(xml, r#"<object id="{printed}" name="{name}" type="model">"#);
+        let _ = writeln!(xml, r#"<object id="{whole}" name="{name}" type="model">"#);
         xml.push_str("<components>\n");
-        for id in 1..printed {
+        for id in 1..whole {
             let _ = writeln!(xml, r#"<component objectid="{id}"/>"#);
         }
         xml.push_str("</components>\n</object>\n");
@@ -125,15 +136,14 @@ fn model_xml(parts: &[NamedMesh<'_>]) -> String {
         let lowest = vertices.map(|v| v[axis]).reduce(f64::min);
         rounded(-lowest.unwrap_or(0.0))
     });
-    let _ = write!(
-        xml,
-        r#"</resources>
-<build>
-<item objectid="{printed}" transform="1 0 0 0 1 0 0 0 1 {x} {y} {z}"/>
-</build>
-</model>
-"#
-    );
+    xml.push_str("</resources>\n<build>\n");
+    for id in printed {
+        let _ = writeln!(
+            xml,
+            r#"<item objectid="{id}" transform="1 0 0 0 1 0 0 0 1 {x} {y} {z}"/>"#
+        );
+    }
+    xml.push_str("</build>\n</model>\n");
     xml
 }
 

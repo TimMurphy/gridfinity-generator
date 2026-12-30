@@ -1,6 +1,7 @@
 use std::f64::consts::FRAC_PI_2;
 
 use crate::baseplate::Edging;
+use crate::split::Outside;
 use crate::surface::{Ring, Surface};
 
 /// Distance between the centres of neighbouring grid squares.
@@ -103,13 +104,15 @@ impl Grid {
 
     /// Adds the outline of the whole grid, and the same outline moved out by the
     /// edging. Where a side of the edging ends beside one without any, both rings have
-    /// the end of the grid's corner, so that the side stays in one line.
+    /// the end of the grid's corner, so that the side stays in one line. The moved one
+    /// has square corners, unless both sides are on the outside.
     pub fn edged_rings(
         self,
         surface: &mut Surface,
         z: f64,
         radius: f64,
         edging: Edging,
+        outside: Outside,
     ) -> [Ring; 2] {
         // How far each side moves out, in the order of `sides`.
         let moves = [
@@ -118,6 +121,7 @@ impl Grid {
             [0.0, edging.back],
             [-edging.left, 0.0],
         ];
+        let is_outside = [outside.front, outside.right, outside.back, outside.left];
         let mut inner = Vec::new();
         let mut outer = Vec::new();
         let mut add = |point, [x, y]: [f64; 2]| {
@@ -131,8 +135,15 @@ impl Grid {
             let at = |cell, corner, step| OutlinePoint { cell, corner, step };
             // The corner is moved out by both sides, and its ends by one as well.
             add(at(cells[0], corner, 0), before);
+            let is_round = is_outside[(i + 3) % 4] && is_outside[i];
             for step in 0..=CORNER_SEGMENTS {
-                add(at(cells[0], corner, step), both);
+                let point = at(cells[0], corner, step);
+                let to_square = if is_round {
+                    [0.0; 2]
+                } else {
+                    self.to_square(point, radius)
+                };
+                add(point, [both[0] + to_square[0], both[1] + to_square[1]]);
             }
             add(at(cells[0], corner, CORNER_SEGMENTS), after);
             for pair in cells.windows(2) {
@@ -141,6 +152,16 @@ impl Grid {
             }
         }
         [inner, outer].map(|points| surface.ring(points))
+    }
+
+    /// How far a point on a rounded corner is from where the corner would be if it were
+    /// square.
+    fn to_square(self, point: OutlinePoint, radius: f64) -> [f64; 2] {
+        let [x, y, _] = self.point(point, 0.0, radius);
+        let [centre_x, centre_y] = self.centre(point.cell);
+        let (sign_x, sign_y) = CORNERS[point.corner];
+        let reach = CORNER_CENTRE + radius;
+        [centre_x + sign_x * reach - x, centre_y + sign_y * reach - y]
     }
 
     /// The points of [`Self::outer_ring`], seen from above.

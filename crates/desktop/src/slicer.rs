@@ -134,15 +134,18 @@ mod tests {
     use super::*;
     use crate::temp_dir::TempDir;
 
-    const PLATE: Part = Part::Baseplate(BaseplateOptions {
-        units: BaseplateUnits {
-            length: 2,
-            width: 1,
+    const PLATE: Part = Part::Baseplate(
+        BaseplateOptions {
+            units: BaseplateUnits {
+                length: 2,
+                width: 1,
+            },
+            edging: Edging::NONE,
+            magnet: None,
+            screw: None,
         },
-        edging: Edging::NONE,
-        magnet: None,
-        screw: None,
-    });
+        None,
+    );
 
     /// Needs an app for 3MF files that copies them to `TEST_SLICER_OUTPUT`, which the
     /// release workflow sets up.

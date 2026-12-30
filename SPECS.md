@@ -23,7 +23,7 @@ There will not be a command-line version.
 - Works without a graphics card, as in a virtual machine. Windows then draws with its own software for DirectX 12. OpenGL is not used there, because Windows only has version 1.1 of it without a graphics driver.
 - If the app cannot start, crashes or loses the graphics driver, it closes and a message says why. Windows has no terminal to show it in.
 - Opens maximised, keeping the title bar and close button, unless the settings say otherwise.
-- In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending right under them. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. The smallest window is 480 × 400 points. The message that text was made smaller to fit is below the buttons, so that they do not move when it appears. Other messages are above the preview.
+- In a window of at least 916 × 656 points, the controls are in a sidebar on the left, in cards with two controls in each row, and with the buttons for saving and sending right under them. The size of the part is above the preview, which fills the rest. A smaller window has the controls in lines above the preview. The smallest window is 480 × 400 points. Messages about the size, such as that text was made smaller to fit, are below the buttons, so that they do not move when one appears. Other messages are above the preview.
 - Controls that do not fit scroll, but the kinds of part and the buttons stay in place, and so does the colour in a small window. The settings and the help scroll in the same way, under their tabs. No control has to scroll in a window of at least 480 × 508 points, and the preview keeps at least 130 points of height in the smallest one, less any messages.
 - Whatever scrolls has a visible scroll bar that can be dragged, as laptops have no scroll wheel. It goes away when everything fits. Moving to a control with Tab or Shift+Tab scrolls to it.
 - **Send to slicer** is the main button, so it is yellow. Yellow buttons have a white outline when hovered or focused.
@@ -35,14 +35,14 @@ There will not be a command-line version.
 - Shadow boxes have the same size boxes and magnet holes as hollow bins, but no label tab or scoop. They have a **Stacking lip** switch of their own, which starts off.
 - Bins and baseplates have a **Magnet holes** switch, which starts off. Switching it on shows boxes for the diameter and thickness of the magnet, starting at 6 mm and 2 mm. Bins and baseplates share these settings, so that their magnets meet.
 - Baseplates also have a **Screw holes** switch, which starts off. Switching it on shows boxes for the diameters of the screw and its head, starting at 3 mm and 6 mm. A wide screw makes a small head wider until the screw is made narrower again.
-- Baseplates have a **Fit to drawer** switch as well. See [Fit to drawer](#fit-to-drawer).
+- Baseplates have **Fit to drawer** and **Split for print bed** switches as well. See [Fit to drawer](#fit-to-drawer) and [Split for print bed](#split-for-print-bed).
 - The part has a colour, which starts white, and text on a label has its own, which starts black. Both can be changed. They are used in the preview and in 3MF files.
 - A colour is chosen from a list of 12 that filament often comes in, each with its name and a square of the colour: white, grey, black, brown, red, orange, yellow, green, light blue, blue, purple and pink. A box at the bottom of the list takes a code such as `#FF8000` for any other colour, with or without the `#`. The colour changes as soon as the code is complete. The closed list shows the name, or the code if the colour is not in the list.
 - Baseplates have no height box, as only the holes for magnets and screws change their height. Switching between a bin and a baseplate keeps the length and width.
 - Length and width go from 1 to 23 units, and height from 2 to 142. The upper limits are the most whole units that fit in 1,000 mm (a 965.5 mm bin or a 966 mm baseplate, and 994 mm high, or 997.55 mm with a stacking lip). A bottom aligned label tab with the highest raised text brings that to 999.95 mm. They are the app's limits, not the library's. Edging for a drawer can bring a baseplate of 23 units to just under 1,008 mm.
 - Shows the outside size of the part, to the nearest 0.01 mm, in smaller text if there is little space beside it. The height includes the stacking lip, and any label tab or raised text above it.
 - Shows about how much filament the part needs beside its size, such as "about 23 g". See [Filament needed](#filament-needed).
-- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Baseplates with edging have their outside size right after the units, such as `baseplate-4x3-199x149mm.stl`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
+- Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Baseplates that are cut end in the number of pieces, such as `baseplate-6x4-2-pieces.3mf`. Baseplates with edging have their outside size right after the units, such as `baseplate-4x3-199x149mm.stl`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
 - Closing the app waits for a file that is being written or sent.
@@ -109,6 +109,22 @@ Makes a baseplate for the inside length and width of a drawer, in millimetres.
 - If not even one unit fits in a direction, a message says how large the drawer has to be, and the baseplate cannot be saved or sent. The preview then shows one unit in that direction.
 - If more than 23 units would fit in a direction, the baseplate is 23 units long or wide, without edging in that direction, and a message says that it does not fill the drawer.
 
+### Split for print bed
+
+Cuts a baseplate that is larger than the printer's bed into pieces that fit on it.
+
+- The switch starts off. The size of the bed is in the settings only, as it goes with the printer and not with the part. It counts straight away, and starts at 220 × 220 mm. Length and width can each be 42 to 2,000 mm, and are the area that can be printed on, less any brim.
+- Cuts are only between grid squares, straight across the whole baseplate, so the pieces are in rows and columns.
+- There are as few pieces as possible, with sizes as even as whole units allow. A row of 6 units on a bed for 5 becomes 3 and 3, not 5 and 1.
+- [Edging](#edging) stays on the outside of the baseplate and counts towards the size of its pieces, so those can have fewer units than the rest.
+- If that needs fewer pieces, all of them are turned by a quarter in the file. The preview never turns them.
+- A baseplate that fits is not changed at all, even if it has to be turned to fit.
+- If not even one unit with its edging fits on the bed, a message says how large the bed has to be, and the baseplate cannot be saved or sent. The preview then shows it whole.
+- The number of pieces is below the buttons. The size above the preview is that of all pieces together, without gaps, and so is the weight.
+- The preview shows the pieces where they belong, with 10 mm between them.
+- All pieces are in one file, in both formats, so that one name is enough and saving stays all or nothing. In 3MF, which is better for this, each is an object with a name such as `Baseplate, row 1, column 2`. Slicers can arrange those on several plates. In STL they are apart in one mesh, which most slicers can split into objects. Rows count from the front, and columns from the left.
+- See [Pieces](#pieces) for their shape.
+
 ### Send to slicer
 
 - A **Send to slicer** button opens the part in the slicer registered on the system, without a save dialog. That is the default app for 3MF files, whichever slicer it is. The app has no list of slicers and no setting of its own.
@@ -131,12 +147,12 @@ Makes a baseplate for the inside length and width of a drawer, in millimetres.
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | General      | Kind of part, length, width, height, colour, filament density, infill, starting view of the preview, opening maximised or else the size of the window, checking for new versions |
 | Bins         | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, which baseplates and shadow boxes share                                                  |
-| Baseplates   | Fit to drawer, the size of the drawer, space to leave, sides with edging, screw holes and the size of the screw                                                                  |
+| Baseplates   | Fit to drawer, the size of the drawer, space to leave, sides with edging, screw holes and the size of the screw, split for print bed, the size of the bed                        |
 | Labels       | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                                           |
 | Shadow boxes | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices                                     |
 
 - Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
-- The filament density and the infill have no controls in the window. They change the weight beside the size straight away, even while the settings are open.
+- The filament density, the infill and the size of the print bed have no controls in the window. They change the weight beside the size, and where a baseplate is cut, straight away, even while the settings are open.
 - **Use now** also changes the controls in the window to the settings. Items in a shadow box stay as they are, and a photo that is open changes too.
 - **Copy from window** changes the settings to what the controls in the window are.
 - **Restore original** changes every setting on all pages back to what it is in a new installation. It leaves out whether to [check for new versions](#new-versions), as that is an answer from the user and not a starting value.
@@ -173,7 +189,7 @@ Makes a baseplate for the inside length and width of a drawer, in millimetres.
 - Drag to rotate, and scroll or pinch to zoom. A **Reset view** button goes back to the starting view.
 - Changing the part or its size fits it in view and keeps the angle. Changing only the label or colours also keeps the zoom.
 - Follows the high contrast theme: a dark background, with each face shaded by its direction. In the colours the app starts with, every face of the part has a contrast of at least 3:1 with the background, and so does the text with the top of the tab. Other colours are up to the user.
-- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000, and a baseplate with screw holes as well has about 840,000.
+- Parts are built in the background, and the last one stays on show until the next is ready. The app keeps responding with the largest parts: a 23 × 23 × 142 bin has about 300,000 triangles, and a 23 × 23 baseplate about 430,000. Magnet holes bring those to about 570,000 and 730,000, and a baseplate with screw holes as well has about 840,000. Cutting a baseplate adds a few percent.
 - Edges are smoothed.
 - Zooming in works like a camera lens, so it never cuts the part open.
 - Drawn with wgpu through egui, without adding a 3D engine. It is only drawn again when it changes, as that is slow without a graphics card. If it cannot be drawn, an error is shown in its place and saving still works.
@@ -340,6 +356,14 @@ Optional solid strips along the sides of a baseplate, outside the grid squares. 
 - There is no least width. Thin edging cannot come loose, as it only makes the outer wall of the baseplate thicker. If it is narrower than a printed line, the slicer leaves out the top of it.
 - The baseplate is centred with its edging, so the grid is not in the middle if opposite sides differ.
 
+#### Pieces
+
+A baseplate can be [cut between its grid squares](#split-for-print-bed).
+
+- Together, the pieces are exactly the shape of the whole baseplate.
+- The cut edges are flat and upright, with square corners, so that the pieces meet. Only the outside corners of the baseplate are rounded.
+- The pieces do not lock together. The drawer, screws or the bins across the cuts have to hold them in place. A joint would need test prints.
+
 ### Magnet holes
 
 Optional round holes for magnets, four in every grid square. They go up from the bottom of a bin's feet, and down from the floor of a baseplate's sockets.
@@ -384,11 +408,12 @@ Optional countersunk holes for screwing a baseplate down from above, one in the 
 ## Export
 
 - STL files are binary, in millimetres.
-- 3MF files hold one object, in millimetres, with its corner at the origin.
+- 3MF files hold one object, in millimetres, with its corner at the origin. A baseplate that is cut has an object for each piece instead.
 - In 3MF files, text on a label is a separate part of that object, named `Text`, with its own colour. Raised text stands on the tab, and engraved text fills its holes level with the tab. To leave the holes empty, delete that part in the slicer.
 - STL holds one mesh without colours, so raised text is joined to the bin and engraved text is left as empty holes.
 - 3MF files are compressed, and slicers do not have to guess the units as they do with STL.
 - OrcaSlicer 2.5.4 reads a 3 × 2 × 3 bin, with and without a stacking lip, and a 3 × 2 baseplate, in both formats, as one closed part of the right size. It also reads STL files of that bin with a label tab in every position, with raised and engraved text, with and without a lip, and a 3 × 2 × 4 bin with a scoop, with and without a tab and a lip. With magnet holes, it reads a 3 × 2 × 3 bin and a 3 × 2 baseplate the same way, in both formats. OrcaSlicer 2.5.5 does the same for a 3 × 2 baseplate with screw holes, with and without magnet holes, and for a 4 × 2 × 3 shadow box with overlapping pockets.
+- PrusaSlicer 2.7.2 reads baseplates cut into 2, 4, 25 and 529 pieces from 3MF as that many closed objects with their names, each small enough for the bed. From STL, it reads those of 2 and 4 pieces as one object with that many closed parts.
 
 ## Releases
 

@@ -5,7 +5,7 @@ use std::io::{Cursor, Read};
 
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Mesh, NamedMesh, baseplate,
-    foot, hollow_bin, write_3mf,
+    foot, hollow_bin, write_3mf, write_3mf_objects,
 };
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
@@ -188,6 +188,38 @@ fn several_meshes_become_coloured_parts_of_one_object() {
         .map(|n| n.attribute("id"))
         .collect();
     assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 4);
+}
+
+#[test]
+fn several_objects_are_printed_apart() {
+    let mut meshes = [foot(), plate()];
+    // Beside each other: 41.5 and 126 mm long, with 10 mm between them.
+    for (mesh, x) in meshes.iter_mut().zip([-68.0, 25.75]) {
+        mesh.vertices.iter_mut().for_each(|vertex| vertex[0] += x);
+    }
+    let objects = [("First", &meshes[0]), ("Second", &meshes[1])].map(|(name, mesh)| NamedMesh {
+        name,
+        mesh,
+        colour: Some([255, 128, 0]),
+    });
+    let mut file = Cursor::new(Vec::new());
+    write_3mf_objects(&objects, &mut file).unwrap();
+    let xml = read_part(&mut ZipArchive::new(file).unwrap(), "3D/3dmodel.model");
+    let document = Document::parse(&xml).unwrap();
+    assert_eq!(all(&document, "component").count(), 0);
+    let objects: Vec<_> = all(&document, "object").collect();
+    let names = objects.iter().map(|object| object.attribute("name"));
+    assert_eq!(names.collect::<Vec<_>>(), [Some("First"), Some("Second")]);
+    let items: Vec<_> = all(&document, "item").collect();
+    assert_eq!(items.len(), objects.len());
+    for (item, object) in items.iter().zip(&objects) {
+        assert_eq!(item.attribute("objectid"), object.attribute("id"));
+        // They move together, so that they stay apart.
+        assert_eq!(
+            item.attribute("transform"),
+            Some("1 0 0 0 1 0 0 0 1 88.75 42 0")
+        );
+    }
 }
 
 #[test]

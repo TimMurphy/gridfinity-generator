@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use gridfinity::{NamedMesh, write_3mf};
+use gridfinity::{NamedMesh, write_3mf, write_3mf_objects};
 
 use crate::part::{Colours, Part, Pieces};
 
@@ -61,6 +61,15 @@ pub fn save_part(
     let mut contents = Cursor::new(Vec::new());
     match format {
         Format::Stl => part.mesh().write_stl(&mut contents),
+        Format::ThreeMf if matches!(part, Part::Baseplate(_, Some(_))) => {
+            let pieces = part.baseplate_pieces();
+            let objects = pieces.iter().map(|(name, mesh)| NamedMesh {
+                name,
+                mesh,
+                colour: Some(colours.body),
+            });
+            write_3mf_objects(&objects.collect::<Vec<_>>(), &mut contents)
+        }
         Format::ThreeMf => {
             let Pieces { body, text } = part.pieces();
             let mut meshes = vec![NamedMesh {
@@ -119,7 +128,7 @@ pub fn replace_file(target: &Path, contents: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use gridfinity::{BinOptions, BinUnits};
+    use gridfinity::{BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Split};
 
     use super::*;
     use crate::temp_dir::TempDir;
@@ -195,6 +204,45 @@ mod tests {
         );
         // ZIP archives start like this.
         assert!(fs::read(path).unwrap().starts_with(b"PK\x03\x04"));
+    }
+
+    #[test]
+    fn saves_the_pieces_of_a_baseplate_in_one_file() {
+        let options = BaseplateOptions {
+            units: BaseplateUnits {
+                length: 2,
+                width: 1,
+            },
+            edging: Edging::NONE,
+            magnet: None,
+            screw: None,
+        };
+        let split = Split {
+            columns: vec![1, 1],
+            rows: vec![1],
+            turned: true,
+        };
+        let part = Part::Baseplate(options, Some(split));
+        let dir = TempDir::new("pieces");
+        for format in Format::ALL {
+            let path = dir.0.join(format!("plate.{}", format.extension()));
+            save_part(&path, &part, Colours::default(), format).unwrap();
+            let mut expected = Cursor::new(Vec::new());
+            match format {
+                Format::Stl => part.mesh().write_stl(&mut expected).unwrap(),
+                Format::ThreeMf => {
+                    let pieces = part.baseplate_pieces();
+                    let objects = [0, 1].map(|i| NamedMesh {
+                        name: &pieces[i].0,
+                        mesh: &pieces[i].1,
+                        colour: Some([255; 3]),
+                    });
+                    write_3mf_objects(&objects, &mut expected).unwrap();
+                }
+            }
+            assert_eq!(fs::read(path).unwrap(), expected.into_inner());
+        }
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
     }
 
     #[test]
