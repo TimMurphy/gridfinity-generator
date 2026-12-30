@@ -35,7 +35,7 @@ impl Topic {
                 ),
                 (
                     "2. Set the size in units.",
-                    "Measure your drawer. A unit is 42 mm for length and width, and 7 mm for height.",
+                    "Measure your drawer. Type the size, or use − and + to change it by one. A unit is 42 mm for length and width, and 7 mm for height.",
                 ),
                 (
                     "3. Switch on what you need.",
