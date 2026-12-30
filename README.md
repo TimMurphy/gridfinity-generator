@@ -6,7 +6,9 @@ It makes three kinds of part, at a size you choose, with a 3D preview and roughl
 
 - **Hollow bins**, with optional stacking lips, label tabs, scoops and magnet holes.
 - **Shadow boxes**: solid bins with a pocket for each of your tools, traced from photos of them on white A4 or Letter paper. Choose a photo, or drop it on the window. Pockets have finger scoops, and the bins can have stacking lips and magnet holes.
-- **Baseplates**, with optional magnet and screw holes, and edging to fit a drawer. Large ones can be split into pieces that fit on the bed of your printer.
+- **Baseplates**, with optional magnet and screw holes, and edging to fit a drawer.
+
+Parts that are too large for the bed of your printer can be split into pieces that fit. Pieces of bins and shadow boxes have to be glued together.
 
 Every change to the part can be undone, and a part can be saved as a project to change it later, such as after a test print. Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 

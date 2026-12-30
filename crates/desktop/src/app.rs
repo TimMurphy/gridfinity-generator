@@ -6,11 +6,11 @@ use std::thread;
 
 use eframe::egui::{self, containers::menu::MenuButton};
 use gridfinity::{
-    BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Drawer, Edging, GRID_PITCH, Magnet,
-    SMALLEST_SCOOP, Screw, Split, UNIT_HEIGHT, largest_scoop,
+    BaseplateOptions, BaseplateUnits, Bed, BinOptions, BinUnits, Drawer, Edging, GRID_PITCH,
+    Magnet, SMALLEST_SCOOP, Screw, Split, UNIT_HEIGHT, largest_scoop,
 };
 
-use crate::bed::{pieces_note, split_switch};
+use crate::bed::{BEDS, Splits, pieces_note, split_switch};
 use crate::dialog;
 use crate::drawer::{MOST, drawer_boxes, too_large_note, why_too_small};
 use crate::help::{Help, Topic};
@@ -94,8 +94,6 @@ pub struct App {
     screw_holes: bool,
     /// As chosen, which can be a smaller head than this screw allows.
     screw: Screw,
-    /// The size of the bed is in the settings.
-    is_split: bool,
     /// Only hollow bins use these.
     stacking_lip: bool,
     scoop: bool,
@@ -105,6 +103,8 @@ pub struct App {
     /// Only shadow boxes use these.
     shadow_lip: bool,
     shadow: ShadowForm,
+    /// The size of the bed is in the settings.
+    splits: Splits,
     colours: Colours,
     history: History,
     projects: Projects,
@@ -153,7 +153,7 @@ impl App {
             drawer: settings.drawer,
             screw_holes: settings.screw_holes,
             screw: settings.screw,
-            is_split: settings.split,
+            splits: settings.splits,
             stacking_lip: settings.stacking_lip,
             scoop: settings.scoop,
             scoop_radius: settings.scoop_radius,
@@ -232,7 +232,7 @@ impl App {
             drawer: self.drawer,
             screw_holes: self.screw_holes,
             screw: self.screw,
-            is_split: self.is_split,
+            splits: self.splits,
             stacking_lip: self.stacking_lip,
             scoop: self.scoop,
             scoop_radius: self.scoop_radius,
@@ -258,7 +258,7 @@ impl App {
             drawer,
             screw_holes,
             screw,
-            is_split,
+            splits,
             stacking_lip,
             scoop,
             scoop_radius,
@@ -277,7 +277,7 @@ impl App {
         self.drawer = drawer;
         self.screw_holes = screw_holes;
         self.screw = screw;
-        self.is_split = is_split;
+        self.splits = splits;
         self.stacking_lip = stacking_lip;
         self.scoop = scoop;
         self.scoop_radius = scoop_radius;
@@ -350,7 +350,7 @@ impl App {
             drawer: self.drawer,
             screw_holes: self.screw_holes,
             screw: self.screw,
-            split: self.is_split,
+            splits: self.splits,
             bed: self.settings.bed,
             label: self.label.choices.clone(),
             shadow_lip: self.shadow_lip,
@@ -588,7 +588,8 @@ impl App {
             self.show_kinds(ui);
             // Messages about the size can come below the buttons, each on a line.
             let is_too_large = self.drawer_to_fit().and_then(too_large_note).is_some();
-            let messages = if is_too_large && self.is_split {
+            let has_label = self.kind == Kind::Bin && self.label.tab;
+            let messages = if (is_too_large || has_label) && self.splits.has(self.kind) {
                 2.0
             } else {
                 1.0
@@ -794,20 +795,38 @@ impl App {
             .map_or((chosen, Edging::NONE), |drawer| drawer.fill(MOST))
     }
 
-    /// Where to cut a baseplate, or `None` if it stays whole.
+    /// How the part fits on the bed, even if that is whole. `None` if no piece fits.
+    fn fit_on_bed(&self) -> Option<Split> {
+        let bed = self.settings.bed;
+        if self.kind == Kind::Baseplate {
+            let (units, edging) = self.baseplate_units();
+            bed.split(units, edging)
+        } else {
+            bed.split_bin(self.units)
+        }
+    }
+
+    /// Where to cut the part, or `None` if it stays whole.
     fn split(&self) -> Option<Split> {
-        let (units, edging) = self.baseplate_units();
-        let split = self
-            .is_split
-            .then(|| self.settings.bed.split(units, edging));
+        let split = self.splits.has(self.kind).then(|| self.fit_on_bed());
         split.flatten().filter(|split| split.count() > 1)
     }
 
-    /// How many pieces the baseplate is cut into, or an error if none fit on the bed.
+    /// How many pieces the part is cut into, or an error if none fit on the bed.
     fn split_note(&self) -> Option<Result<String, String>> {
-        let (units, edging) = self.baseplate_units();
-        (self.kind == Kind::Baseplate && self.is_split)
-            .then(|| pieces_note(self.settings.bed, units, edging))
+        let smallest = if self.kind == Kind::Baseplate {
+            let (units, edging) = self.baseplate_units();
+            Bed::smallest(units, edging)
+        } else {
+            // Every bed has space for one unit of a bin.
+            Bed {
+                length: *BEDS.start(),
+                width: *BEDS.start(),
+            }
+        };
+        self.splits
+            .has(self.kind)
+            .then(|| pieces_note(self.settings.bed, self.fit_on_bed(), smallest))
     }
 
     /// The sizes that this kind of part has.
@@ -849,8 +868,8 @@ impl App {
             if self.screw_holes {
                 screw_boxes(ui, &mut self.screw);
             }
-            split_switch(ui, &mut self.is_split);
         }
+        split_switch(ui, self.splits.of(self.kind));
     }
 
     /// Whether a part can be saved or sent. Only one file dialog can be open at a
@@ -1048,7 +1067,7 @@ impl App {
     /// Says so if a size is not as asked for. This goes below the buttons, so that
     /// they do not move.
     fn show_size_message(&mut self, ui: &mut egui::Ui, part: &Part) {
-        if let Part::Bin(options) = part {
+        if let Part::Bin(options, _) = part {
             self.label.show_size_used(ui, options);
         }
         if let Some(drawer) = self.drawer_to_fit() {
@@ -1074,7 +1093,7 @@ impl App {
     /// Everything else there is to say, which can take up several lines.
     fn show_messages(&mut self, ui: &mut egui::Ui, part: &Part) {
         self.clear_old_outcome(ui, part);
-        if let Part::Bin(options) = part
+        if let Part::Bin(options, _) = part
             && options.label_tab.is_some()
         {
             self.label.show_notes(ui, options);
@@ -1121,7 +1140,7 @@ impl App {
         }
         let mut space = ui.available_rect_before_wrap();
         let within = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
-        if let Part::ShadowBox(options) = part {
+        if let Part::ShadowBox(options, _) = part {
             // The plan and the preview share the space, along its longer side.
             let plan;
             let gap = 4.0;
@@ -1164,18 +1183,24 @@ impl App {
 
     fn part(&self) -> Part {
         match self.kind {
-            Kind::Bin => Part::Bin(BinOptions {
-                units: self.units,
-                stacking_lip: self.stacking_lip,
-                label_tab: self.label.label_tab(self.stacking_lip),
-                scoop: self.scoop.then_some(self.scoop_radius()),
-                magnet: self.magnet_holes.then_some(self.magnet),
-            }),
-            Kind::ShadowBox => Part::ShadowBox(self.shadow.options(
-                self.units,
-                self.shadow_lip,
-                self.magnet_holes.then_some(self.magnet),
-            )),
+            Kind::Bin => {
+                let options = BinOptions {
+                    units: self.units,
+                    stacking_lip: self.stacking_lip,
+                    label_tab: self.label.label_tab(self.stacking_lip),
+                    scoop: self.scoop.then_some(self.scoop_radius()),
+                    magnet: self.magnet_holes.then_some(self.magnet),
+                };
+                Part::Bin(options, self.split())
+            }
+            Kind::ShadowBox => {
+                let options = self.shadow.options(
+                    self.units,
+                    self.shadow_lip,
+                    self.magnet_holes.then_some(self.magnet),
+                );
+                Part::ShadowBox(options, self.split())
+            }
             Kind::Baseplate => {
                 let (units, edging) = self.baseplate_units();
                 let options = BaseplateOptions {
@@ -1692,7 +1717,7 @@ mod tests {
         // The size of the bed counts straight away.
         harness.get_by_label("Settings").click();
         harness.run();
-        harness.get_by_label("Baseplates").click();
+        harness.get_by_label("Printer").click();
         harness.run();
         type_units(&mut harness, "Bed length", "256");
         harness.get_by_label("Close").click();
@@ -1707,17 +1732,58 @@ mod tests {
         assert_eq!(cuts(&harness), None);
         harness.get_by_label("One piece, once turned, for the 220 × 256 mm bed in Settings.");
 
-        // Other parts are never cut.
+        // Each kind of part has a switch of its own.
         harness.get_by_label("Hollow bin").click();
         harness.run();
-        assert!(harness.query_by_label("Split for print bed").is_none());
         assert!(harness.query_by_label_contains("bed in Settings").is_none());
+        assert_eq!(harness.state().part().split(), None);
+    }
+
+    #[test]
+    fn bins_and_shadow_boxes_are_split_to_fit_the_bed() {
+        let mut harness = harness(App {
+            units: BinUnits {
+                length: 6,
+                width: 2,
+                height: 3,
+            },
+            ..App::default()
+        });
+        for (kind, stem) in [
+            ("Hollow bin", "bin-6x2x3"),
+            ("Shadow box", "shadow-box-6x2x3-no-lip"),
+        ] {
+            harness.get_by_label(kind).click();
+            harness.run();
+            assert_eq!(harness.state().part().file_stem(), stem);
+            harness.get_by_label("Split for print bed").click();
+            harness.run();
+            let part = harness.state().part();
+            let split = part.split().unwrap();
+            assert_eq!(
+                (&split.columns, &split.rows, split.turned),
+                (&vec![3, 3], &vec![2], false)
+            );
+            harness.get_by_label("2 pieces for the 220 × 220 mm bed in Settings.");
+            // It still takes up as much space.
+            harness.get_by_label_contains("Size: 251.5 × 83.5 × ");
+            assert_eq!(part.file_stem(), format!("{stem}-2-pieces"));
+        }
+
+        // The smallest bed has space for one unit of a bin.
+        harness.state_mut().settings.bed = gridfinity::Bed {
+            length: 42.0,
+            width: 42.0,
+        };
+        harness.run();
+        harness.get_by_label("12 pieces for the 42 × 42 mm bed in Settings.");
+        assert!(harness.state().is_free());
     }
 
     #[test]
     fn a_baseplate_with_pieces_too_large_for_the_bed_cannot_be_saved() {
         let mut harness = drawer(125.0, 200.0);
-        harness.state_mut().is_split = true;
+        harness.state_mut().splits.baseplate = true;
         harness.state_mut().settings.bed = gridfinity::Bed {
             length: 60.0,
             width: 57.49,
@@ -1785,7 +1851,7 @@ mod tests {
         harness.get_by_label("Scoop").click();
         harness.run();
         let scoop = |harness: &Harness<'_, App>| match harness.state().part() {
-            Part::Bin(options) => options.scoop.unwrap(),
+            Part::Bin(options, _) => options.scoop.unwrap(),
             _ => panic!("expected a bin"),
         };
         assert_eq!(scoop(&harness), 10.0);
@@ -1926,7 +1992,7 @@ mod tests {
         harness.run();
         assert_eq!(items(&harness).len(), 2);
         // A 100 mm bar needs a longer box, and the finger scoops a wider one.
-        let Part::ShadowBox(options) = harness.state().part() else {
+        let Part::ShadowBox(options, _) = harness.state().part() else {
             panic!("expected a shadow box");
         };
         assert_eq!((options.units.length, options.units.width), (3, 3));
@@ -1951,7 +2017,7 @@ mod tests {
         harness.get_by_label("Add items").click();
         harness.run();
         assert_eq!(items(&harness).len(), 4);
-        let Part::ShadowBox(options) = harness.state().part() else {
+        let Part::ShadowBox(options, _) = harness.state().part() else {
             panic!("expected a shadow box");
         };
         assert!(options.items.iter().all(|item| options.fits(item)));
@@ -2424,7 +2490,7 @@ mod tests {
 
         let part = harness.state().part();
         assert_eq!(part.file_stem(), "bin-1x1x3-M3-bolts-10-mm");
-        let Part::Bin(options) = part else {
+        let Part::Bin(options, _) = part else {
             panic!("expected a bin");
         };
         let tab = options.label_tab.unwrap();
@@ -2455,7 +2521,7 @@ mod tests {
             harness.run();
             harness.get_by_label(name).click();
             harness.run();
-            let Part::Bin(options) = harness.state().part() else {
+            let Part::Bin(options, _) = harness.state().part() else {
                 panic!("expected a bin");
             };
             assert_eq!(options.label_tab.unwrap().position, position);
@@ -2626,7 +2692,10 @@ mod tests {
             fit_drawer: true,
             magnet_holes: true,
             screw_holes: true,
-            is_split: true,
+            splits: Splits {
+                baseplate: true,
+                ..Splits::default()
+            },
             ..App::default()
         };
         let mut shadow_box = shadow_box();
@@ -2643,7 +2712,9 @@ mod tests {
     /// Where the scroll bar is, if there is one.
     fn scroll_bar(harness: &Harness<'_, App>) -> Option<egui::Rect> {
         let role = egui::accesskit::Role::ScrollBar;
-        harness.query_by_role(role).map(|node| node.rect())
+        // The settings come after the controls behind them, which can scroll as well.
+        let bars = harness.query_all_by_role(role);
+        bars.last().map(|node| node.rect())
     }
 
     fn drag(harness: &mut Harness<'_, App>, from: egui::Pos2, to: egui::Pos2) {
@@ -2811,8 +2882,8 @@ mod tests {
         }
         for (page, last) in [
             ("General", "Window height"),
-            ("Bins", "Magnet thickness"),
-            ("Baseplates", "Bed width"),
+            ("Bins", "Split for print bed"),
+            ("Baseplates", "Split for print bed"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {
@@ -2856,6 +2927,29 @@ mod tests {
                 assert!(rect.top() >= button.bottom(), "{rect:?} {button:?}");
             }
             assert!(rect.left() < SIDEBAR_WIDTH, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn messages_about_a_label_and_the_pieces_fit_below_the_buttons() {
+        let [(mut harness, _), ..] = with_every_control();
+        let app = harness.state_mut();
+        app.label.choices.text = "M3 bolts, 10 mm".to_owned();
+        app.label.choices.size = 12.0;
+        app.splits.bin = true;
+        for size in [SMALLEST_WINDOW, ROOMY + egui::Vec2::splat(16.0)] {
+            harness.set_size(size);
+            harness.run();
+            let save = harness.get_by_label("Save STL…").rect();
+            let label = harness.get_by_label_contains("made smaller").rect();
+            let pieces = harness.get_by_label_contains("bed in Settings").rect();
+            assert!(label.top() >= save.bottom(), "{label:?} {save:?}");
+            assert!(pieces.top() >= label.bottom(), "{pieces:?} {label:?}");
+            assert!(pieces.height() < 20.0, "{pieces:?}");
+            assert!(pieces.bottom() <= size.y - 8.0, "{pieces:?}");
+            if size != SMALLEST_WINDOW {
+                assert_eq!(scroll_bar(&harness), None);
+            }
         }
     }
 
@@ -2911,7 +3005,7 @@ mod tests {
         harness.run();
         type_units(&mut harness, "Text depth", "1.2");
         let depth = |harness: &Harness<'_, App>| {
-            let Part::Bin(options) = harness.state().part() else {
+            let Part::Bin(options, _) = harness.state().part() else {
                 panic!("expected a bin");
             };
             options.label_tab.unwrap().text.unwrap().depth
@@ -3128,7 +3222,7 @@ mod tests {
                 depth: 99.0,
             }),
         };
-        let Part::Bin(mut options) = app.part() else {
+        let Part::Bin(mut options, _) = app.part() else {
             panic!("expected a bin");
         };
         options.label_tab = Some(tab);
@@ -3558,7 +3652,7 @@ mod tests {
         let mut harness = harness(app);
         harness.run();
         assert!(harness.state().is_free());
-        let Part::Bin(bin) = harness.state().part() else {
+        let Part::Bin(bin, _) = harness.state().part() else {
             panic!("expected a bin");
         };
         assert!(bin.label_tab.unwrap().text.is_some());
@@ -3573,8 +3667,9 @@ mod tests {
         harness.set_size(SMALLEST_WINDOW);
         for (page, last) in [
             ("General", "Window height"),
-            ("Bins", "Magnet thickness"),
-            ("Baseplates", "Bed width"),
+            ("Printer", "Bed width"),
+            ("Bins", "Split for print bed"),
+            ("Baseplates", "Split for print bed"),
             ("Labels", "Text colour"),
             ("Shadow boxes", "Photo paper"),
         ] {
@@ -3615,6 +3710,9 @@ mod tests {
                 if let Some(page) = page {
                     harness.get_by_label(page).click();
                     harness.run();
+                }
+                if page.is_none() && name == "Text colour" && scroll_bar(&harness).is_some() {
+                    drag_scroll_bar(&mut harness, true);
                 }
                 let role = egui::accesskit::Role::ComboBox;
                 let boxes = harness.get_all_by_role_and_label(role, name);
@@ -3835,7 +3933,7 @@ mod tests {
     #[test]
     fn every_change_to_the_part_can_be_undone_and_redone() {
         type Change = fn(&mut App);
-        let changes: [Change; 27] = [
+        let changes: [Change; 29] = [
             |app| app.kind = Kind::Baseplate,
             |app| app.units.length = 2,
             |app| app.units.width = 2,
@@ -3849,7 +3947,9 @@ mod tests {
             |app| app.drawer.width_edging = gridfinity::WidthEdging::Front,
             |app| app.screw_holes = true,
             |app| app.screw.head_diameter = 8.0,
-            |app| app.is_split = true,
+            |app| app.splits.baseplate = true,
+            |app| app.splits.bin = true,
+            |app| app.splits.shadow_box = true,
             |app| app.stacking_lip = false,
             |app| app.scoop = true,
             |app| app.scoop_radius = 12.0,
@@ -4631,7 +4731,7 @@ mod tests {
         harness.run();
         harness
             .get_by_label("Missing Sans is not installed, so the text is in Ubuntu Light instead.");
-        let Part::Bin(options) = harness.state().part() else {
+        let Part::Bin(options, _) = harness.state().part() else {
             panic!("expected a bin");
         };
         assert!(options.label_tab.unwrap().text.is_some());

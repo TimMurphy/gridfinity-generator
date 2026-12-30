@@ -333,17 +333,20 @@ mod tests {
     use super::*;
 
     fn bin([length, width, height]: [u32; 3]) -> Part {
-        Part::Bin(BinOptions {
-            units: BinUnits {
-                length,
-                width,
-                height,
+        Part::Bin(
+            BinOptions {
+                units: BinUnits {
+                    length,
+                    width,
+                    height,
+                },
+                stacking_lip: true,
+                label_tab: None,
+                scoop: None,
+                magnet: None,
             },
-            stacking_lip: true,
-            label_tab: None,
-            scoop: None,
-            magnet: None,
-        })
+            None,
+        )
     }
 
     fn baseplate(length: u32, width: u32, magnet: Option<Magnet>, screw: Option<Screw>) -> Part {

@@ -13,7 +13,7 @@ use gridfinity::{
 };
 
 use crate::app::{Kind, MAX_UNITS};
-use crate::bed::BEDS;
+use crate::bed::{BEDS, Splits};
 use crate::drawer::{DRAWERS, SPACES};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
 use crate::new_version::VersionCheck;
@@ -62,7 +62,7 @@ pub struct Settings {
     pub drawer: Drawer,
     pub screw_holes: bool,
     pub screw: Screw,
-    pub split: bool,
+    pub splits: Splits,
     /// Of the printer, so this has no control in the window.
     pub bed: Bed,
     pub label: LabelChoices,
@@ -106,7 +106,7 @@ impl Default for Settings {
             },
             screw_holes: false,
             screw: Screw::STANDARD,
-            split: false,
+            splits: Splits::default(),
             bed: Bed {
                 length: 220.0,
                 width: 220.0,
@@ -194,7 +194,12 @@ impl Settings {
                     diameter: screw_diameter,
                     head_diameter,
                 },
-            split,
+            splits:
+                Splits {
+                    bin: split_bins,
+                    shadow_box: split_shadow_boxes,
+                    baseplate: split_baseplates,
+                },
             bed:
                 Bed {
                     length: bed_length,
@@ -238,6 +243,8 @@ impl Settings {
         visit("maximised", Switch(maximised));
         visit("window width", Whole(window_width, WINDOW_WIDTHS));
         visit("window height", Whole(window_height, WINDOW_HEIGHTS));
+        visit("bed length", Number(bed_length, BEDS));
+        visit("bed width", Number(bed_width, BEDS));
         visit("view turn", Number(turn, VIEW_TURNS));
         visit("view tilt", Number(tilt, VIEW_TILTS));
         visit("check for new versions", Name(version_check));
@@ -253,6 +260,7 @@ impl Settings {
             Number(magnet_diameter, Magnet::DIAMETERS),
         );
         visit("magnet thickness", Number(thickness, Magnet::THICKNESSES));
+        visit("split bins", Switch(split_bins));
         visit("fit to drawer", Switch(fit_drawer));
         visit("drawer length", Number(drawer_length, DRAWERS));
         visit("drawer width", Number(drawer_width, DRAWERS));
@@ -262,9 +270,7 @@ impl Settings {
         visit("screw holes", Switch(screw_holes));
         visit("screw diameter", Number(screw_diameter, Screw::DIAMETERS));
         visit("screw head diameter", Number(head_diameter, all_heads()));
-        visit("split baseplates", Switch(split));
-        visit("bed length", Number(bed_length, BEDS));
-        visit("bed width", Number(bed_width, BEDS));
+        visit("split baseplates", Switch(split_baseplates));
 
         visit("label side", Name(side));
         visit("label position", Name(position));
@@ -280,6 +286,7 @@ impl Settings {
         visit("label text colour", Colour(text));
 
         visit("shadow box stacking lip", Switch(shadow_lip));
+        visit("split shadow boxes", Switch(split_shadow_boxes));
         visit("clearance", Number(clearance, CLEARANCES));
         let pockets = SHALLOWEST_POCKET..=deepest_pocket(max);
         visit("pocket depth", Number(pocket_depth, pockets));

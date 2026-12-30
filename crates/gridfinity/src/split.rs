@@ -1,10 +1,16 @@
 use crate::Mesh;
 use crate::baseplate::{BaseplateOptions, BaseplateUnits, Edging, baseplate_piece};
+use crate::cut::cut as cut_mesh;
+use crate::foot::FOOT_SIZE;
 use crate::grid::GRID_PITCH;
+use crate::hollow_bin::BinUnits;
 
-/// Space between the pieces of a baseplate, so that they stay apart in a file and the
+/// Space between the pieces of a part, so that they stay apart in a file and the
 /// cuts can be seen.
 const GAP: f64 = 10.0;
+
+/// How much less than its grid squares a bin takes up at each end.
+const BIN_CLEARANCE: f64 = (GRID_PITCH - FOOT_SIZE) / 2.0;
 
 /// How much too large a piece may be, for rounding errors.
 const TOLERANCE: f64 = 1e-6;
@@ -18,7 +24,7 @@ pub struct Bed {
     pub width: f64,
 }
 
-/// Where to cut a baseplate so that each piece fits on the bed.
+/// Where to cut a part so that each piece fits on the bed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Split {
     /// Grid squares along X in each column of pieces, from the left.
@@ -34,10 +40,24 @@ impl Bed {
     /// and with sizes as even as they can be. All pieces are turned if that needs fewer.
     /// Returns `None` if not even one square with its edging fits.
     pub fn split(self, units: BaseplateUnits, edging: Edging) -> Option<Split> {
+        self.split_squares(
+            [units.length, units.width],
+            [[edging.left, edging.right], [edging.front, edging.back]],
+        )
+    }
+
+    /// Cuts a hollow bin or a shadow box in the same way.
+    pub fn split_bin(self, units: BinUnits) -> Option<Split> {
+        self.split_squares([units.length, units.width], [[-BIN_CLEARANCE; 2]; 2])
+    }
+
+    /// `ends` is how far the part goes past its grid squares, before and after them
+    /// along X and then along Y.
+    fn split_squares(self, units: [u32; 2], ends: [[f64; 2]; 2]) -> Option<Split> {
         let cut = |length, width, turned| {
             Some(Split {
-                columns: cut(units.length, [edging.left, edging.right], length)?,
-                rows: cut(units.width, [edging.front, edging.back], width)?,
+                columns: cut(units[0], ends[0], length)?,
+                rows: cut(units[1], ends[1], width)?,
                 turned,
             })
         };
@@ -66,7 +86,8 @@ impl Bed {
     }
 }
 
-/// The grid squares in each piece along one side, which has edging at its ends.
+/// The grid squares in each piece along one side, which goes this far past them at its
+/// ends.
 fn cut(units: u32, [before, after]: [f64; 2], most: f64) -> Option<Vec<u32>> {
     (1..=units as usize).find_map(|count| {
         let mut pieces = vec![1; count];
@@ -90,9 +111,10 @@ impl Split {
         self.columns.len() * self.rows.len()
     }
 
-    /// Outside length, width and height of [`split_baseplate`], including the gaps.
-    pub fn outside_size(&self, options: &BaseplateOptions) -> [f64; 3] {
-        let [length, width, height] = options.outside_size();
+    /// Outside length, width and height of all pieces of a part, including the gaps.
+    /// `whole` is the size of the part.
+    pub fn outside_size(&self, whole: [f64; 3]) -> [f64; 3] {
+        let [length, width, height] = whole;
         let gaps = |pieces: &[u32]| (pieces.len() - 1) as f64 * GAP;
         [
             length + gaps(&self.columns),
@@ -117,7 +139,7 @@ pub fn split_baseplate(options: &BaseplateOptions, split: &Split) -> Vec<Mesh> {
         [options.units.length, options.units.width],
         "the pieces must add up to the baseplate"
     );
-    let [length, width, _] = split.outside_size(options);
+    let [length, width, _] = split.outside_size(options.outside_size());
     let (last_column, last_row) = (split.columns.len() - 1, split.rows.len() - 1);
     let mut meshes = Vec::with_capacity(split.count());
     let mut front = -width / 2.0;
@@ -153,6 +175,48 @@ pub fn split_baseplate(options: &BaseplateOptions, split: &Split) -> Vec<Mesh> {
         front += deep + GAP;
     }
     meshes
+}
+
+/// The pieces of a hollow bin, a shadow box or the text on a bin, row by row from the
+/// front left. They are where they belong but for the gaps between them, not turned, and
+/// centred on the Z axis together. The cuts are flat and closed, and go straight through
+/// whatever is in their way. A piece without any text is empty.
+///
+/// The split has to be for a bin of this size.
+pub fn split_bin(mesh: &Mesh, split: &Split) -> Vec<Mesh> {
+    let columns = strips(mesh, 0, &split.columns);
+    let columns: Vec<_> = columns
+        .iter()
+        .map(|column| strips(column, 1, &split.rows))
+        .collect();
+    let from_middle = |i: usize, count: usize| (i as f64 - (count as f64 - 1.0) / 2.0) * GAP;
+    let mut meshes = Vec::with_capacity(split.count());
+    for row in 0..split.rows.len() {
+        for (column, pieces) in columns.iter().enumerate() {
+            let mut piece = pieces[row].clone();
+            piece.move_by([
+                from_middle(column, split.columns.len()),
+                from_middle(row, split.rows.len()),
+            ]);
+            meshes.push(piece);
+        }
+    }
+    meshes
+}
+
+/// Cuts a mesh along one axis, into strips of this many grid squares.
+fn strips(mesh: &Mesh, axis: usize, squares: &[u32]) -> Vec<Mesh> {
+    let mut at = -f64::from(squares.iter().sum::<u32>()) * GRID_PITCH / 2.0;
+    let mut rest = mesh.clone();
+    let mut strips = Vec::with_capacity(squares.len());
+    for &count in &squares[..squares.len() - 1] {
+        at += f64::from(count) * GRID_PITCH;
+        let [strip, after] = cut_mesh(&rest, axis, at);
+        strips.push(strip);
+        rest = after;
+    }
+    strips.push(rest);
+    strips
 }
 
 /// Which sides of a piece are on the outside of the baseplate, and not cut.

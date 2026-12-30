@@ -3,6 +3,7 @@
 //! All dimensions are in millimetres, with Z pointing up.
 
 mod baseplate;
+mod cut;
 mod drawer;
 mod filament;
 mod flat;
@@ -47,7 +48,7 @@ pub use shadow_box::{
     FINGER_SCOOP_WIDTH, FingerScoop, Item, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
     ShadowBoxOptions, deepest_pocket, shadow_box,
 };
-pub use split::{Bed, Split, split_baseplate};
+pub use split::{Bed, Split, split_baseplate, split_bin};
 pub use stacking_lip::STACKING_LIP_HEIGHT;
 pub use text::Font;
 pub use three_mf::{NamedMesh, write_3mf, write_3mf_objects};

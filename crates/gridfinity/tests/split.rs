@@ -82,7 +82,10 @@ fn pieces_are_closed_solids_that_add_up_to_the_baseplate() {
 
                 let joined = Mesh::joined(&pieces);
                 check_closed(&joined);
-                check_size(&joined, split.outside_size(&options).map(|v| v as f32));
+                check_size(
+                    &joined,
+                    split.outside_size(options.outside_size()).map(|v| v as f32),
+                );
             }
         }
     }
