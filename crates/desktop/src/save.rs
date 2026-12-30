@@ -39,25 +39,7 @@ pub fn save_part(
     colours: Colours,
     format: Format,
 ) -> Result<PathBuf, String> {
-    let extension = format.extension();
-    let mut target = path.to_path_buf();
-    if !path
-        .extension()
-        .is_some_and(|typed| typed.eq_ignore_ascii_case(extension))
-    {
-        // `set_extension` would replace the end of a name such as "bin v1.5".
-        let mut name = target.into_os_string();
-        name.push(format!(".{extension}"));
-        target = name.into();
-        // The save dialog only asked about replacing the name as typed.
-        if fs::symlink_metadata(&target).is_ok() {
-            return Err(format!(
-                "{} already exists. To replace it, include .{extension} in the name.",
-                target.display()
-            ));
-        }
-    }
-
+    let target = with_extension(path, format.extension())?;
     let mut contents = Cursor::new(Vec::new());
     match format {
         Format::Stl => part.mesh().write_stl(&mut contents),
@@ -87,6 +69,29 @@ pub fn save_part(
     }
     .and_then(|()| replace_file(&target, contents.get_ref()))
     .map_err(|error| format!("Could not save {}: {error}", target.display()))?;
+    Ok(target)
+}
+
+/// Adds an extension to a name that was typed, if it is missing. Returns a message to
+/// show the user if there is such a file already.
+pub fn with_extension(path: &Path, extension: &str) -> Result<PathBuf, String> {
+    let mut target = path.to_path_buf();
+    if !path
+        .extension()
+        .is_some_and(|typed| typed.eq_ignore_ascii_case(extension))
+    {
+        // `set_extension` would replace the end of a name such as "bin v1.5".
+        let mut name = target.into_os_string();
+        name.push(format!(".{extension}"));
+        target = name.into();
+        // The save dialog only asked about replacing the name as typed.
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(format!(
+                "{} already exists. To replace it, include .{extension} in the name.",
+                target.display()
+            ));
+        }
+    }
     Ok(target)
 }
 

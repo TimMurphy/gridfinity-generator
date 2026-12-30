@@ -43,7 +43,7 @@ impl Topic {
                 ),
                 (
                     "4. Send it to your slicer, or save it.",
-                    "Send to slicer uses the default app for 3MF files, which you can change in your system's settings. 3MF files keep colours and STL files do not.",
+                    "Send to slicer uses your system's default app for 3MF files. These keep colours, and STL files do not. Save a project as well, to change the part later.",
                 ),
                 (
                     "New versions:",
@@ -129,8 +129,8 @@ impl Topic {
                     "do not fit in the box. Move them, or make the box larger.",
                 ),
                 (
-                    "Items are not kept when the app closes,",
-                    "so save the part first.",
+                    "To change the box later,",
+                    "save it as a project, which keeps the items.",
                 ),
             ],
             Self::Keys => &[
@@ -153,16 +153,15 @@ impl Topic {
                 ("Delete or Backspace:", "deletes the selected item."),
                 (
                     "Ctrl+Z:",
-                    "undoes the last change to the part, and Ctrl+Shift+Z or Ctrl+Y redoes it. On a Mac, press Command instead of Ctrl.",
+                    "undoes the last change to the part, and Ctrl+Shift+Z or Ctrl+Y redoes it.",
                 ),
                 (
                     "Ctrl+S:",
-                    "does the same as Save STL. On a Mac, press Command+S.",
+                    "does the same as Save STL. Ctrl+Shift+S saves a project, and Ctrl+O opens one. On a Mac, press Command instead of Ctrl.",
                 ),
-                ("F1:", "opens and closes this help. Esc closes it too."),
                 (
-                    "Ctrl+comma:",
-                    "opens the settings, for what the app starts with.",
+                    "F1 and Ctrl+comma:",
+                    "open the help and settings. Esc closes them.",
                 ),
             ],
         }

@@ -131,6 +131,16 @@ impl LabelForm {
         if bin.stacking_lip && self.choices.position != TabPosition::Recessed {
             ui.label("Bins cannot stack on this tab. For that, use Recessed.");
         }
+        let wanted = &self.choices.font;
+        if let Fonts::Ready(list) = &self.fonts
+            && !(wanted.is_empty() || self.choices.text.trim().is_empty())
+            && list.find(wanted).is_none()
+        {
+            let used = &list.families[list.default].name;
+            ui.label(format!(
+                "{wanted} is not installed, so the text is in {used} instead."
+            ));
+        }
         if let Some((_, Err(message))) = &self.font {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }

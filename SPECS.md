@@ -45,7 +45,7 @@ There will not be a command-line version.
 - Saves STL or 3MF, with a button for each, through the system's save dialog. It suggests a name such as `bin-1x1x3.stl` or `baseplate-3x2.3mf`. Bins without a stacking lip have `-no-lip` after the size, and then bins with a scoop have `-scoop`. Parts with magnet holes have `-magnets` after that, and then baseplates with screw holes have `-screws`. Baseplates that are cut end in the number of pieces, such as `baseplate-6x4-2-pieces.3mf`. Baseplates with edging have their outside size right after the units, such as `baseplate-4x3-199x149mm.stl`. Shadow boxes have names such as `shadow-box-3x2x3-no-lip.stl`. Bins with a label tab end in the text, such as `bin-1x1x3-M3-bolts.stl`, or in `-tab` if there is none.
 - Adds `.stl` or `.3mf` to any name that does not end in the one being saved. If that file already exists, it shows an error instead of replacing it.
 - Replacing a file is all or nothing: if saving fails, the old file is left as it was. Read-only files are not replaced.
-- Closing the app waits for a file that is being written or sent.
+- Closing the app waits for a file that is being written or sent. It asks first if there are [changes that are not saved](#changes-that-are-not-saved).
 - Ctrl+S, or Command+S on a Mac, does the same as **Save STL**. It does nothing while that button is disabled, or while the help or the settings cover it.
 - Keeps responding while the save dialog is open, and shows where the file was saved or what went wrong, including when no save dialog is available. The message that a part was saved or sent goes away when the part changes, also by undoing. If it was changed before the save finished, the message says so. Errors stay until the next save.
 
@@ -85,7 +85,7 @@ There will not be a command-line version.
 - Changing the length makes the whole shape larger or smaller. This corrects thick items, whose tops are nearer to the camera and so look larger than they are.
 - An item that does not fit in the box is shown in red with a warning. The part outside is left out.
 - **Delete all items** empties the box. [Undo](#undo-and-redo) puts back what was deleted, whether that was one item or all of them.
-- Items are not kept when the app closes.
+- Items are kept in a [project](#projects), and are gone when the app closes without saving one.
 
 ### Undo and redo
 
@@ -95,10 +95,38 @@ There will not be a command-line version.
 - Settings, the view and which item is selected do not count. **Use now** in the settings does change the part, as one change.
 - A whole drag is one change, in the plan or on a number box. So is all typing in one box until it is left or something is undone, and adding the items from a photo, even if that made the box larger. Whatever ends up as it was before is not a change.
 - Values that the app adjusts by itself, such as a scoop held back by a low bin, are not changes. Neither is going through the boxes with Tab, as a box only changes a number if what it shows is different.
-- A new change clears what could be redone. The last 200 changes are kept until the app closes. They share the outlines of items, so they take little memory.
+- A new change clears what could be redone. The last 200 changes are kept until the app closes or a project is opened. They share the outlines of items, so they take little memory.
 - Undoing a change to an item selects it. Undoing its deletion selects it again as well.
 - While typing in a box, the keys undo changes to the part instead of single letters. If a number box is empty, or what is in it did not change the part, undo first puts its number back. Boxes in the settings, and in lists such as the fonts, keep the undo of their own text.
 - The keys do nothing during a drag, or while a list, the help, the settings or the question about new versions is open. Undo and redo are off while a photo is being checked, as it covers the items. They work again once it is added or cancelled.
+
+### Projects
+
+A project is a file with everything about a part, to change it later, such as after a test print.
+
+- A **Project** button opens a list with **Open project…** (Ctrl+O), **Save project** (Ctrl+Shift+S) and **Save project as…**. On a Mac, the keys use Command instead of Ctrl. Ctrl+S still saves an STL file. The button is beside the buttons for saving in the sidebar, and beside **Settings** in a small window. The keys do nothing while something covers the window.
+- **Save project** asks for a name the first time. After that, or after opening a project, it replaces that file without asking, and pointing at it shows which file that is. **Save project as…** always asks. It suggests the same names as for STL files, with the extension `.gridfinity`. As with other files, saving is all or nothing.
+- Everything that [undo](#undo-and-redo) covers is in the file, including the options of the other kinds of part, and the items with their outlines and finger scoops. Settings, the size of the print bed, the view, photos and the changes that can be undone are not.
+- Opening a project replaces the part and starts a new list of changes to undo. If anything is wrong with the file, the part in the window stays as it is and a message says what is wrong.
+- A project cannot be opened while a photo is being checked, as its items would end up in the wrong part. No photo can be added while a project is being opened or saved.
+- Dropping a project on the window does not open it.
+
+#### Changes that are not saved
+
+- Closing the app, or opening another project, asks first if the part has changed since the project was saved or opened, or since the app started. The answers are to save the project, to go on without saving, or to cancel.
+- A change that was undone does not count. Neither does saving an STL or 3MF file as saving the project.
+- If saving fails or is cancelled, the app stays open and the part stays.
+- Closing the app also asks if a photo is being checked, as that is not in the project.
+- This works for the button of the window and for Ctrl+Q, also while the window is minimised. On a Mac it works for **Quit** in the menu and Command+Q, but not for quitting from the Dock or logging out. This has not been tested on a Mac.
+- It does not ask if the graphics driver has stopped, as the window can then no longer show the question.
+
+#### Project files
+
+- A text file in the style of the [settings](#settings), with a line such as `length = 1` for each value, a section `[item]` for each item, and `[end]` as the last line. Text is in quotation marks. Lines that start with `#` are comments. No library is needed for this, and people can read it.
+- Numbers are written with as many decimals as they need, so opening and saving again changes nothing at all.
+- The first value is the format, which is 1. It goes up whenever a value is added or changes its meaning. Newer versions of the app open files of all older formats. A value that an older format does not have gets a fixed value, which is how all parts were then, and never the user's settings. A file of a newer format is refused with a message to update the app.
+- Files can come from anyone, so nothing in them is trusted. A file is refused if a value is missing, unknown, twice in it or outside what the app allows. Values are not adjusted, unlike in the settings, as the part would be another one without anyone noticing.
+- The most in a file is 4 MB, 500 items, 20,000 points in all outlines together, and about 100,000 places where outlines cross. Items are 1 to 2,000 mm long. These are far more than in real boxes, and keep the app responding. A part with more than that is not saved either, and a message says why.
 
 ### Filament needed
 
@@ -171,7 +199,7 @@ Cuts a baseplate that is larger than the printer's bed into pieces that fit on i
 - **Restore original** changes every setting on all pages back to what it is in a new installation. It leaves out whether to [check for new versions](#new-versions), as that is an answer from the user and not a starting value.
 - Settings are saved when they are closed, or when the app closes. If that fails, the app says so.
 - They are in `gridfinity-generator/settings.txt` in `$XDG_CONFIG_HOME`, or `~/.config` if that is not set: a text file with a line such as `length = 1` for each setting. Values that make no sense are replaced by the original ones, and the app names them. Closing the settings repairs the file. Numbers outside the limits are moved to the nearest one allowed.
-- The font is kept by name. If it is not installed, the system's sans-serif font is used until it is.
+- The font is kept by name. If it is not installed, the system's sans-serif font is used until it is, and a message above the preview says so.
 - The defaults given in the rest of this document are those of a new installation.
 
 ### New versions

@@ -39,6 +39,15 @@ ureq = { version = "3.6.1", default-features = false, features = [
 wgpu = { version = "30.0.2", default-features = false, features = ["gles", "vulkan"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSWindow",
+] }
 wgpu = { version = "30.0.2", default-features = false, features = ["metal"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use eframe::egui;
+use eframe::egui::{self, containers::menu::MenuButton};
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Drawer, Edging, GRID_PITCH, Magnet,
     SMALLEST_SCOOP, Screw, Split, UNIT_HEIGHT, largest_scoop,
@@ -20,6 +20,7 @@ use crate::new_version::{NewVersion, VersionCheck};
 use crate::part::{Colours, Part, hundredths};
 use crate::photo_import::PhotoSettings;
 use crate::preview::{Preview, RepaintOnDrop};
+use crate::projects::{Answer, Command, Next, Projects};
 use crate::save::{Format, save_part};
 use crate::settings::Settings;
 use crate::settings_dialog::{Action, SettingsDialog};
@@ -105,6 +106,7 @@ pub struct App {
     shadow: ShadowForm,
     colours: Colours,
     history: History,
+    projects: Projects,
     /// The button for undo or redo that was clicked in the last frame.
     clicked_way: Option<Way>,
     preview: Preview,
@@ -159,6 +161,7 @@ impl App {
             shadow: ShadowForm::default(),
             colours: settings.colours,
             history: History::default(),
+            projects: Projects::new(Snapshot::new(&settings, Vec::new())),
             clicked_way: None,
             preview: Preview::default(),
             help: Help::default(),
@@ -364,13 +367,183 @@ impl App {
             // A photo can be dropped on any part.
             self.kind = Kind::ShadowBox;
         }
+        self.check_project_work();
         self.check_undo(ui);
+        self.check_project_keys(ui);
         self.check_drop(ui);
-        self.help.show(ui.ctx(), self.help_topic());
-        self.show_settings(ui.ctx());
+        if self.projects.next.is_some() {
+            self.ask_about_changes(ui.ctx());
+        } else {
+            self.help.show(ui.ctx(), self.help_topic());
+            self.show_settings(ui.ctx());
+        }
         self.show_window(ui);
         let selected = self.shadow.selected();
         self.history.watch(ui.ctx(), self.snapshot(), selected);
+    }
+
+    /// Whether a project can be saved. Only one file dialog can be open at a time.
+    fn can_save_project(&self) -> bool {
+        self.busy.is_none() && !self.projects.is_busy() && !self.shadow.is_loading()
+    }
+
+    /// Whether a command for projects can be used. A photo being checked would be lost, or
+    /// add its items to the wrong part.
+    fn can_do(&self, command: Command) -> bool {
+        self.can_save_project() && !(command == Command::Open && self.shadow.has_photo())
+    }
+
+    fn do_command(&mut self, ctx: &egui::Context, command: Command) {
+        self.outcome = None;
+        egui::Popup::close_all(ctx);
+        let ctx = ctx.clone();
+        if command == Command::Open {
+            self.projects.open(ctx, dialog::ask_for_project);
+            return;
+        }
+        let (part, name) = (self.snapshot(), self.part().file_stem());
+        let writing = Arc::clone(&self.writing);
+        self.projects.save(ctx, command, part, name, writing);
+    }
+
+    /// Does what the keys for projects ask for, unless something covers the controls.
+    fn check_project_keys(&mut self, ui: &egui::Ui) {
+        let ctx = ui.ctx();
+        if !ui.memory(|memory| memory.allows_interaction(ui.layer_id())) {
+            return;
+        }
+        for (command, _, keys) in Command::ALL {
+            if keys.is_some_and(|keys| is_pressed_once(ctx, keys.modifiers, keys.logical_key))
+                && self.can_do(command)
+            {
+                self.do_command(ctx, command);
+            }
+        }
+    }
+
+    /// Opens a list of what can be done with a project.
+    fn project_button(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        let button = egui::Button::new("Project").min_size(size);
+        let (response, _) = MenuButton::from_button(button).ui(ui, |ui| {
+            for (command, name, keys) in Command::ALL {
+                let mut button = egui::Button::new(name);
+                if let Some(keys) = keys {
+                    button = button.shortcut_text(ui.ctx().format_shortcut(&keys));
+                }
+                let mut response = ui.add_enabled(self.can_do(command), button);
+                if command == Command::Save
+                    && let Some(file) = self.projects.file()
+                {
+                    response = response.on_hover_text(format!("Replaces {}", file.display()));
+                }
+                if command == Command::Open && self.shadow.has_photo() {
+                    response = response.on_disabled_hover_text(
+                        "Add the items of the photo to the shadow box first, or cancel it",
+                    );
+                }
+                if response.clicked() {
+                    self.do_command(ui.ctx(), command);
+                }
+            }
+        });
+        response.on_hover_text("Keep the part in a file, to change it later");
+    }
+
+    /// Takes in a project that was saved or opened.
+    fn check_project_work(&mut self) {
+        let Some((command, done)) = self.projects.check_work() else {
+            return;
+        };
+        match done {
+            Ok(Some((file, part))) if command == Command::Open => {
+                self.projects.next = Some(Next::Use(file, Box::new(part)));
+            }
+            Ok(Some((file, part))) => {
+                let mut message = format!("Saved {}", file.display());
+                self.projects.set_saved(file, part);
+                // The part can be changed while the save dialog is open.
+                if self.projects.is_changed(&self.snapshot()) {
+                    message.push_str(", without your latest changes");
+                }
+                self.say(Ok(message));
+            }
+            // What had to wait for the save does not go on without it.
+            failed => {
+                if command != Command::Open {
+                    self.projects.next = None;
+                }
+                if let Err(message) = failed {
+                    self.say(Err(message));
+                }
+            }
+        }
+    }
+
+    /// Shows a message until the part changes.
+    fn say(&mut self, message: Result<String, String>) {
+        self.outcome = Some(message);
+        self.written = Some((self.part(), self.colours));
+    }
+
+    /// Keeps the app open if closing it would lose something, and asks about that. The
+    /// window may be minimised.
+    fn check_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested())
+            || self.projects.may_close
+            // Nobody would see the question.
+            || crate::has_driver_stopped()
+            || !(self.shadow.has_photo() || self.projects.is_changed(&self.snapshot()))
+        {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // An open list would stay behind the question.
+        egui::Popup::close_all(ctx);
+        self.projects.next = Some(Next::Close);
+        ctx.request_repaint();
+    }
+
+    /// Goes on with what replaces the part, once nothing is lost by that or the user
+    /// agrees.
+    fn ask_about_changes(&mut self, ctx: &egui::Context) {
+        let is_changed = self.projects.is_changed(&self.snapshot());
+        let has_photo = self.shadow.has_photo();
+        let answer = if is_changed || has_photo {
+            let is_free = self.can_save_project();
+            self.projects.ask(ctx, is_changed, has_photo, is_free)
+        } else {
+            Some(Answer::GoOn)
+        };
+        match answer {
+            Some(Answer::Save) => self.do_command(ctx, Command::Save),
+            Some(Answer::Cancel) => self.projects.next = None,
+            Some(Answer::GoOn) => match self.projects.next.take() {
+                Some(Next::Close) => {
+                    self.projects.may_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Some(Next::Use(file, part)) => self.use_project(ctx, file, *part),
+                None => {}
+            },
+            None => {}
+        }
+    }
+
+    /// Changes the part to the one in a project. That cannot be undone.
+    fn use_project(&mut self, ctx: &egui::Context, file: PathBuf, part: Snapshot) {
+        egui::Popup::close_all(ctx);
+        self.shadow.set_error(None);
+        // Nothing stays selected, even if there are as many items as before.
+        self.shadow.replace_items(Vec::new(), None);
+        self.restore(part.clone(), None);
+        self.history = History::default();
+        self.say(Ok(format!("Opened {}", file.display())));
+        self.projects.set_saved(file, part);
+        ctx.request_repaint();
     }
 
     /// Shows everything that is not in front of the rest of the window.
@@ -390,6 +563,7 @@ impl App {
                 ui.with_layout(end, |ui| {
                     self.help_button(ui);
                     self.settings_button(ui);
+                    self.project_button(ui, egui::Vec2::ZERO);
                 });
             });
             ui.add_space(8.0);
@@ -472,6 +646,8 @@ impl App {
             } else if files.iter().any(|file| *file != files[0]) {
                 // X11 can report the same file more than once.
                 Some("Only one photo can be added at a time.")
+            } else if self.projects.is_busy() {
+                Some("A photo cannot be added while a project is being opened or saved.")
             } else {
                 self.shadow.why_no_drop()
             }
@@ -560,7 +736,7 @@ impl App {
             });
         }
         if self.kind == Kind::ShadowBox {
-            let can_open = self.busy.is_none();
+            let can_open = self.busy.is_none() && !self.projects.is_busy();
             self.shadow.show(ui, self.units, can_open);
         }
     }
@@ -680,8 +856,7 @@ impl App {
     fn is_free(&self) -> bool {
         let is_waiting = self.kind == Kind::Bin && self.label.is_waiting_for_font();
         let is_too_large = self.drawer_to_fit().and_then(why_too_small).is_some();
-        self.busy.is_none()
-            && !self.shadow.is_loading()
+        self.can_save_project()
             && !is_waiting
             && !is_too_large
             && !matches!(self.split_note(), Some(Err(_)))
@@ -691,11 +866,13 @@ impl App {
     fn sidebar_buttons(&mut self, ui: &mut egui::Ui) {
         let full = egui::vec2(ui.available_width(), SEND_HEIGHT);
         ui.vertical_centered(|ui| self.send_button(ui, full));
-        ui.columns(Format::ALL.len(), |columns| {
+        ui.columns(Format::ALL.len() + 1, |columns| {
+            let size = egui::vec2(columns[0].available_width(), SAVE_HEIGHT);
             for (ui, format) in columns.iter_mut().zip(Format::ALL) {
-                let size = egui::vec2(ui.available_width(), SAVE_HEIGHT);
                 ui.vertical_centered(|ui| self.save_button(ui, format, size));
             }
+            let ui = &mut columns[Format::ALL.len()];
+            ui.vertical_centered(|ui| self.project_button(ui, size));
         });
     }
 
@@ -811,7 +988,7 @@ impl App {
     /// is apart from [`Self::show`], so that the question does not cover what is tested.
     fn check_version(&mut self, ctx: &egui::Context) {
         // The settings can still change the answer.
-        if self.help.is_open() || self.settings_dialog.is_open {
+        if self.help.is_open() || self.settings_dialog.is_open || self.projects.next.is_some() {
             return;
         }
         // Settings that could not be read may have an answer, and saving a new one
@@ -1008,7 +1185,7 @@ impl App {
         let writing = Arc::clone(&self.writing);
         self.start(ctx, move || {
             let file_name = format!("{}.{}", part.file_stem(), format.extension());
-            match dialog::ask_where_to_save(&file_name, format) {
+            match dialog::ask_where_to_save(file_name.as_ref(), format.name(), format.extension()) {
                 Ok(Some(path)) => {
                     let _writing = writing.lock();
                     let saved = save_part(&path, &part, colours, format);
@@ -1140,6 +1317,11 @@ pub fn millimetres(value: &mut f64, range: RangeInclusive<f64>) -> egui::DragVal
 }
 
 impl eframe::App for App {
+    /// Also called while the window is minimised.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.check_close(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // eframe hides the window until the first frame is drawn, and some X11
         // window managers ignore a hidden window's request to start maximised.
@@ -1174,6 +1356,7 @@ mod tests {
     use super::*;
     use crate::fonts::{FontList, Fonts};
     use crate::photo_import;
+    use crate::project;
     use crate::temp_dir::TempDir;
 
     /// The smallest window without its margins.
@@ -3976,6 +4159,442 @@ mod tests {
             assert!(before.right() < undo.left() && undo.right() < redo.left());
             assert!(redo.right() <= right, "{redo:?}");
             assert_eq!([undo.top(), redo.top()], [before.top(); 2]);
+        }
+    }
+
+    /// The app as `eframe` runs it, which can be closed.
+    fn closable(app: App) -> Harness<'static, App> {
+        Harness::builder().with_max_steps(100_000).build_ui_state(
+            |ui, app: &mut App| {
+                theme::apply(ui.ctx());
+                app.check_close(ui.ctx());
+                app.show(ui);
+            },
+            app,
+        )
+    }
+
+    /// Runs one frame, and returns whether the app would close after it.
+    fn closes_after_step(harness: &mut Harness<'_, App>) -> bool {
+        harness.step();
+        let is_asked = harness.ctx.input(|i| i.viewport().close_requested());
+        let output = &harness.output().viewport_output[&egui::ViewportId::ROOT];
+        let sends = |command| output.commands.contains(&command);
+        let is_cancelled = sends(egui::ViewportCommand::CancelClose);
+        let is_sent = sends(egui::ViewportCommand::Close);
+        // The window sends this back, as it does when its button is clicked.
+        let events = &mut harness.input_mut().viewports;
+        let events = &mut events.entry(egui::ViewportId::ROOT).or_default().events;
+        events.clear();
+        if is_sent {
+            events.push(egui::ViewportEvent::Close);
+        }
+        is_asked && !is_cancelled
+    }
+
+    /// Runs until nothing changes for a while, and returns whether the app closed.
+    fn closes(harness: &mut Harness<'_, App>) -> bool {
+        (0..20).any(|_| closes_after_step(harness))
+    }
+
+    /// Clicks the button that closes the window, and returns whether the app closed.
+    fn close(harness: &mut Harness<'_, App>) -> bool {
+        let window = &mut harness.input_mut().viewports;
+        let window = window.entry(egui::ViewportId::ROOT).or_default();
+        window.events.push(egui::ViewportEvent::Close);
+        closes(harness)
+    }
+
+    /// Waits for a project to be saved or opened.
+    fn wait_for_project(harness: &mut Harness<'_, App>) {
+        for _ in 0..1000 {
+            harness.step();
+            if !harness.state().projects.is_busy() {
+                harness.run();
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the project was not saved or opened in time");
+    }
+
+    fn open_project(harness: &mut Harness<'_, App>, file: &Path) {
+        let (ctx, file) = (harness.ctx.clone(), file.to_owned());
+        harness.state_mut().projects.open(ctx, || Ok(Some(file)));
+        wait_for_project(harness);
+    }
+
+    fn press_save_project(harness: &mut Harness<'_, App>) {
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        harness.key_press_modifiers(modifiers, egui::Key::S);
+        harness.step();
+    }
+
+    fn press_open(harness: &mut Harness<'_, App>) {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::O);
+        harness.step();
+    }
+
+    /// A shadow box that is in a file, and the app with that file open.
+    fn project(folder: &TempDir) -> (Harness<'static, App>, PathBuf) {
+        let mut shadow_box = shadow_box();
+        shadow_box.get_by_label("Add items").click();
+        shadow_box.run();
+        let part = shadow_box.state().snapshot();
+        let file = project::save(&folder.0.join("tools"), &part, true).unwrap();
+        let mut harness = closable(App::default());
+        open_project(&mut harness, &file);
+        assert_eq!(harness.state().snapshot(), part);
+        (harness, file)
+    }
+
+    const CLOSE: &str = "Close the app?";
+    const OPEN: &str = "Open the project?";
+
+    #[test]
+    fn a_project_brings_back_the_part() {
+        let folder = TempDir::new("open-project");
+        let (mut harness, file) = project(&folder);
+        harness.get_by_label(&format!("Opened {}", file.display()));
+        harness.get_by_label("Size: 125.5 × 125.5 × 21 mm");
+        // It starts afresh, with nothing selected.
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+        assert_eq!(harness.state().shadow.selected(), None);
+        // Opening and looking at it changes nothing.
+        harness.state_mut().shadow.replace_items(Vec::new(), None);
+        open_project(&mut harness, &file);
+        harness.get_by_label("Open without saving").click();
+        harness.run();
+        let plan = harness.get_by_label("Plan of the items").rect().center();
+        harness.hover_at(plan);
+        harness.run();
+        harness.get_by_label("Baseplate").click();
+        harness.run();
+        harness.get_by_label("Shadow box").click();
+        harness.run();
+        assert!(close(&mut harness));
+    }
+
+    #[test]
+    fn a_new_part_closes_without_a_question() {
+        assert!(close(&mut closable(App::default())));
+        // The settings do not have to be the original ones.
+        let folder = TempDir::new("close-new");
+        let file = folder.0.join("settings.txt");
+        crate::settings::tests::changed().save(&file).unwrap();
+        assert!(close(&mut closable(App::load(Some(file)))));
+        // Neither does a change that was undone.
+        let mut harness = closable(App::default());
+        type_units(&mut harness, "Length", "3");
+        press_undo(&mut harness);
+        assert!(close(&mut harness));
+    }
+
+    #[test]
+    fn closing_with_changes_asks_first() {
+        let folder = TempDir::new("close-changed");
+        let (mut harness, file) = project(&folder);
+        harness.state_mut().shadow_lip = true;
+        harness.run();
+        assert!(!close(&mut harness));
+        harness.get_by_label(CLOSE);
+        harness.get_by_label("Cancel").click();
+        assert!(!closes(&mut harness));
+        assert!(harness.query_by_label(CLOSE).is_none());
+
+        // Esc is the same, and so is asking to close again.
+        assert!(!close(&mut harness));
+        assert!(!close(&mut harness));
+        harness.key_press(egui::Key::Escape);
+        assert!(!closes(&mut harness));
+        assert!(harness.query_by_label(CLOSE).is_none());
+
+        assert!(!close(&mut harness));
+        harness.get_by_label("Save project").click();
+        let is_closed = (0..1000).any(|_| {
+            thread::sleep(std::time::Duration::from_millis(5));
+            closes_after_step(&mut harness)
+        });
+        assert!(is_closed);
+        assert!(project::open(&file).unwrap().shadow_lip);
+    }
+
+    #[test]
+    fn changes_can_be_given_up() {
+        let folder = TempDir::new("close-without-saving");
+        let (mut harness, file) = project(&folder);
+        let before = std::fs::read(&file).unwrap();
+        harness.state_mut().shadow_lip = true;
+        assert!(!close(&mut harness));
+        harness.get_by_label("Close without saving").click();
+        assert!(closes(&mut harness));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_save_that_fails_or_is_cancelled_does_not_close_the_app() {
+        let mut harness = closable(App::default());
+        type_units(&mut harness, "Length", "3");
+        assert!(!close(&mut harness));
+        // There is no dialog in tests, which is an error.
+        harness.get_by_label("Save project").click();
+        wait_for_dialog(&mut harness, "bin-3x1x3.gridfinity");
+        assert!(!closes(&mut harness));
+        assert!(harness.query_by_label(CLOSE).is_none());
+
+        assert!(!close(&mut harness));
+        let sender = harness.state_mut().projects.work_for_test(Command::Save);
+        assert!(!closes(&mut harness));
+        harness.get_by_label("A file is still being saved or opened.");
+        let save = harness.get_by_label("Save project");
+        assert!(save.accesskit_node().is_disabled());
+        sender.send(Ok(None)).unwrap();
+        assert!(!closes(&mut harness));
+        assert!(harness.query_by_label(CLOSE).is_none());
+        assert_eq!(harness.state().units.length, 3);
+    }
+
+    #[test]
+    fn saving_an_stl_file_does_not_count_as_saving_the_project() {
+        let (sender, receiver) = channel();
+        let mut harness = closable(App::default());
+        type_units(&mut harness, "Length", "3");
+        harness.state_mut().busy = Some(receiver);
+        sender.send(Some(Ok("Saved bin.stl".to_owned()))).unwrap();
+        harness.run();
+        assert!(!close(&mut harness));
+        harness.get_by_label(CLOSE);
+    }
+
+    #[test]
+    fn a_photo_being_checked_is_not_lost_silently() {
+        let mut app = App::default();
+        app.shadow.open_for_test(photo_import::tests::loaded());
+        let mut harness = closable(app);
+        harness.run();
+        // Whichever part is on show.
+        press_open(&mut harness);
+        harness.run();
+        assert!(!harness.state().projects.is_busy());
+        assert!(harness.query_by_label_contains("No dialog").is_none());
+        assert!(!close(&mut harness));
+        harness.get_by_label_contains("The photo that is being checked will be lost.");
+        // The part itself has not changed.
+        assert!(harness.query_by_label("Save project").is_none());
+        harness.get_by_label("Close without saving").click();
+        assert!(closes(&mut harness));
+    }
+
+    #[test]
+    fn a_photo_cannot_be_added_while_a_project_is_opened() {
+        let mut harness = harness(App::default());
+        let sender = harness.state_mut().projects.work_for_test(Command::Open);
+        drop_files(&mut harness, &[Path::new("photo.png")]);
+        let message = "A photo cannot be added while a project is being opened or saved.";
+        harness.get_by_label(message);
+        assert!(!harness.state().shadow.is_loading());
+        harness.get_by_label("Shadow box").click();
+        harness.run();
+        let add = harness.get_by_label("Add items from photo…");
+        assert!(add.accesskit_node().is_disabled());
+        sender.send(Ok(None)).unwrap();
+        harness.run();
+        let add = harness.get_by_label("Add items from photo…");
+        assert!(!add.accesskit_node().is_disabled());
+    }
+
+    #[test]
+    fn opening_a_project_over_changes_asks_first() {
+        let folder = TempDir::new("open-over-changes");
+        let (_, file) = project(&folder);
+        let part = project::open(&file).unwrap();
+        let mut harness = closable(App::default());
+        type_units(&mut harness, "Length", "3");
+        open_project(&mut harness, &file);
+        harness.get_by_label(OPEN);
+        harness.get_by_label_contains("tools.gridfinity takes the place");
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert!(harness.query_by_label(OPEN).is_none());
+        assert_eq!(harness.state().units.length, 3);
+        assert_eq!(can_undo_and_redo(&harness), [true, false]);
+
+        // Saving comes first, in the file that the part was in.
+        let old = folder.0.join("old.gridfinity");
+        let app = harness.state_mut();
+        let first = App::default().snapshot();
+        app.projects.set_saved(old.clone(), first);
+        open_project(&mut harness, &file);
+        harness.get_by_label("Save project").click();
+        harness.step();
+        wait_for_project(&mut harness);
+        assert_eq!(project::open(&old).unwrap().units.length, 3);
+        assert_eq!(harness.state().snapshot(), part);
+        assert_eq!(harness.state().projects.file(), Some(&*file));
+
+        harness.state_mut().shadow_lip = true;
+        open_project(&mut harness, &file);
+        harness.get_by_label("Open without saving").click();
+        harness.run();
+        assert_eq!(harness.state().snapshot(), part);
+    }
+
+    #[test]
+    fn a_project_that_does_not_open_changes_nothing() {
+        let folder = TempDir::new("open-damaged");
+        let (mut harness, file) = project(&folder);
+        harness.state_mut().shadow_lip = true;
+        harness.run();
+        let part = harness.state().snapshot();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let damaged = folder.0.join("damaged.gridfinity");
+        std::fs::write(&damaged, text.replace("length = 3", "length = 300")).unwrap();
+        open_project(&mut harness, &damaged);
+        harness.get_by_label_contains("“length” cannot be “300”");
+        assert_eq!(harness.state().snapshot(), part);
+        assert_eq!(harness.state().projects.file(), Some(&*file));
+        assert_eq!(can_undo_and_redo(&harness), [true, false]);
+        assert!(harness.query_by_label(OPEN).is_none());
+    }
+
+    #[test]
+    fn a_project_is_saved_in_its_own_file_again() {
+        let folder = TempDir::new("save-again");
+        let (mut harness, file) = project(&folder);
+        for (lip, width) in [(true, 4), (false, 5)] {
+            harness.state_mut().shadow_lip = lip;
+            harness.state_mut().units.width = width;
+            press_save_project(&mut harness);
+            wait_for_project(&mut harness);
+            harness.get_by_label(&format!("Saved {}", file.display()));
+            assert_eq!(project::open(&file), Ok(harness.state().snapshot()));
+        }
+        assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+        assert!(close(&mut harness));
+    }
+
+    #[test]
+    fn changes_made_while_saving_a_project_are_not_forgotten() {
+        let mut harness = closable(App::default());
+        let part = harness.state().snapshot();
+        let sender = harness.state_mut().projects.work_for_test(Command::Save);
+        harness.state_mut().units.length = 2;
+        sender
+            .send(Ok(Some(("a.gridfinity".into(), part))))
+            .unwrap();
+        harness.run();
+        harness.get_by_label("Saved a.gridfinity, without your latest changes");
+        assert!(!close(&mut harness));
+        harness.get_by_label(CLOSE);
+    }
+
+    #[test]
+    fn the_project_menu_and_its_keys_do_the_same() {
+        let open = "No dialog in tests for a project";
+        for size in [SMALLEST_WINDOW, egui::vec2(1280.0, 800.0)] {
+            for (name, message) in [
+                ("Open project… Ctrl+O", open),
+                (
+                    "Save project Ctrl+Shift+S",
+                    "No dialog in tests for bin-1x1x3.gridfinity",
+                ),
+                (
+                    "Save project as…",
+                    "No dialog in tests for bin-1x1x3.gridfinity",
+                ),
+            ] {
+                let mut harness = harness(App::default());
+                harness.set_size(size);
+                harness.run();
+                harness.get_by_label("Project").click();
+                harness.run();
+                let button = harness.get_by_label(name);
+                let rect = button.rect();
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                assert!(window.contains_rect(rect), "{name} {rect:?}");
+                button.click();
+                harness.step();
+                wait_for_project(&mut harness);
+                harness.get_by_label(message);
+            }
+            let mut harness = harness(App::default());
+            press_open(&mut harness);
+            wait_for_project(&mut harness);
+            harness.get_by_label(open);
+            press_save_project(&mut harness);
+            wait_for_dialog(&mut harness, "bin-1x1x3.gridfinity");
+            // Not as an STL file as well.
+            assert!(harness.state().busy.is_none());
+        }
+    }
+
+    #[test]
+    fn the_project_keys_do_nothing_while_something_covers_the_window() {
+        for name in ["Help", "Settings"] {
+            let mut harness = harness(App::default());
+            harness.get_by_label(name).click();
+            harness.run();
+            press_open(&mut harness);
+            press_save_project(&mut harness);
+            harness.run();
+            assert!(!harness.state().projects.is_busy(), "{name}");
+            assert!(harness.query_by_label_contains("No dialog").is_none());
+        }
+        // Nor while another file dialog may be open.
+        let (mut harness, _sender) = saving();
+        press_open(&mut harness);
+        assert!(!harness.state().projects.is_busy());
+    }
+
+    #[test]
+    fn opening_a_project_while_typing_does_not_change_it() {
+        let folder = TempDir::new("open-typing");
+        let (_, file) = project(&folder);
+        let part = project::open(&file).unwrap();
+        let mut harness = closable(App::default());
+        // The same as before, so there is no question that takes the keyboard.
+        type_in(&mut harness, "Length", "1");
+        open_project(&mut harness, &file);
+        assert_eq!(harness.state().snapshot(), part);
+        assert_eq!(can_undo_and_redo(&harness), [false, false]);
+    }
+
+    #[test]
+    fn a_font_that_is_not_installed_is_pointed_out_and_kept() {
+        let mut app = app_with_font();
+        app.label.tab = true;
+        app.label.choices.text = "M3".to_owned();
+        app.label.choices.font = "Missing Sans".to_owned();
+        let mut harness = harness(app);
+        harness.run();
+        harness
+            .get_by_label("Missing Sans is not installed, so the text is in Ubuntu Light instead.");
+        let Part::Bin(options) = harness.state().part() else {
+            panic!("expected a bin");
+        };
+        assert!(options.label_tab.unwrap().text.is_some());
+        assert_eq!(harness.state().snapshot().label.font, "Missing Sans");
+    }
+
+    #[test]
+    fn questions_about_changes_fit_in_the_smallest_window() {
+        let part = App::default().snapshot();
+        let long = format!("{}.gridfinity", "long name ".repeat(20));
+        for next in [Next::Close, Next::Use(long.into(), Box::new(part))] {
+            let mut harness = shadow_box();
+            harness.set_size(SMALLEST_WINDOW);
+            harness.state_mut().units.length = 5;
+            harness.state_mut().projects.next = Some(next);
+            harness.run();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST_WINDOW);
+            let nodes = [
+                harness.get_by_label("Cancel"),
+                harness.get_by_label("Save project"),
+                harness.get_by_label_contains("without saving"),
+            ];
+            for rect in nodes.map(|node| node.rect()) {
+                assert!(window.shrink(8.0).contains_rect(rect), "{rect:?}");
+            }
         }
     }
 }

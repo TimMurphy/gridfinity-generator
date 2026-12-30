@@ -15,6 +15,10 @@ mod new_version;
 mod part;
 mod photo_import;
 mod preview;
+mod project;
+mod projects;
+#[cfg(target_os = "macos")]
+mod quit;
 mod renderer;
 mod save;
 mod settings;
@@ -25,6 +29,7 @@ mod snapshot;
 #[cfg(test)]
 mod temp_dir;
 mod theme;
+mod value;
 mod widgets;
 
 use std::process::ExitCode;
@@ -86,6 +91,8 @@ fn run() -> eframe::Result {
                 app.set_window(state.target_format);
                 close_when_lost(&state.device, cc.egui_ctx.clone());
             }
+            #[cfg(target_os = "macos")]
+            quit::ask_first();
             Ok(Box::new(app))
         }),
     )
@@ -102,6 +109,10 @@ fn close_when_lost(device: &wgpu::Device, ctx: egui::Context) {
             ctx.request_repaint();
         }
     });
+}
+
+fn has_driver_stopped() -> bool {
+    DRIVER_ERROR.lock().unwrap().is_some()
 }
 
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
