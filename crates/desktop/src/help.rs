@@ -87,7 +87,7 @@ impl Topic {
                 ),
                 (
                     "3. Add items from photo.",
-                    "Choose the right paper size. Photos can be JPEG, PNG or WebP, but not HEIC.",
+                    "Or drop a photo on the window, which does not work on Linux with Wayland. Choose the right paper size. Photos can be JPEG, PNG or WebP, but not HEIC.",
                 ),
                 (
                     "4. Check the outlines.",

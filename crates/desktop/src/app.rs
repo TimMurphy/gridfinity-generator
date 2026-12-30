@@ -24,7 +24,7 @@ use crate::slicer;
 use crate::theme;
 use crate::widgets::{
     choices, colour_box, field, is_pressed_once, is_sidebar, main_button, scrolling, section,
-    sidebar, stepper, switch,
+    sidebar, stepper, switch, window_message,
 };
 
 /// The largest part the app offers: the most whole units that fit in 1,000 mm
@@ -235,7 +235,11 @@ impl App {
     fn show(&mut self, ui: &mut egui::Ui) {
         self.check_outcome();
         // Whatever the part, as saving has to wait for the file dialog.
-        self.shadow.check_loading();
+        if self.shadow.check_loading() {
+            // A photo can be dropped on any part.
+            self.kind = Kind::ShadowBox;
+        }
+        self.check_drop(ui);
         self.help.show(ui.ctx(), self.help_topic());
         self.show_settings(ui.ctx());
 
@@ -298,6 +302,48 @@ impl App {
         });
     }
 
+    /// Opens a photo that is dropped on the window. While one is over the window, this
+    /// says what dropping it does.
+    fn check_drop(&mut self, ui: &egui::Ui) {
+        let (hovered, dropped) = ui.input(|i| {
+            let hovered = i.raw.hovered_files.iter();
+            let dropped = i.raw.dropped_files.iter();
+            (
+                hovered.filter_map(|file| file.path.clone()).collect(),
+                dropped.map(|file| file.path().to_owned()).collect(),
+            )
+        });
+        let (hovered, dropped): (Vec<PathBuf>, Vec<PathBuf>) = (hovered, dropped);
+        let is_covered = !ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
+        let problem = |files: &[PathBuf]| {
+            if is_covered {
+                Some("A photo cannot be added while the help or the settings are open.")
+            } else if files.iter().any(|file| *file != files[0]) {
+                // X11 can report the same file more than once.
+                Some("Only one photo can be added at a time.")
+            } else {
+                self.shadow.why_no_drop()
+            }
+        };
+        if !hovered.is_empty() {
+            let (text, colour) = match problem(&hovered) {
+                Some(problem) => (problem, ui.visuals().error_fg_color),
+                None => (
+                    "Drop the photo to add its items to a shadow box",
+                    theme::ACCENT,
+                ),
+            };
+            window_message(ui.ctx(), text, colour);
+        }
+        let problem = problem(&dropped);
+        if let Some(file) = dropped.into_iter().next() {
+            match problem {
+                Some(problem) => self.shadow.set_error(Some(problem.to_owned())),
+                None => self.shadow.open_dropped(ui.ctx().clone(), file),
+            }
+        }
+    }
+
     /// Height for the buttons and the picture, under controls in lines.
     fn height_below(ui: &egui::Ui) -> f32 {
         // Enough for the plan of a shadow box, or for a preview and a few messages.
@@ -311,17 +357,21 @@ impl App {
     /// The buttons for the kind of part, which do not scroll with the other controls.
     /// Without a sidebar, there is space beside them for the colour.
     fn show_kinds(&mut self, ui: &mut egui::Ui) {
+        let last = self.kind;
         if is_sidebar(ui) {
             choices(ui, &mut self.kind, &KINDS);
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            choices(ui, &mut self.kind, &KINDS);
-            field(ui, "Colour", |ui| {
-                colour_box(ui, "colour", &mut self.colours.body)
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                choices(ui, &mut self.kind, &KINDS);
+                field(ui, "Colour", |ui| {
+                    colour_box(ui, "colour", &mut self.colours.body)
+                });
             });
-        });
-        ui.add_space(8.0);
+            ui.add_space(8.0);
+        }
+        if self.kind != last {
+            self.shadow.set_error(None);
+        }
     }
 
     fn show_controls(&mut self, ui: &mut egui::Ui) {
@@ -540,13 +590,13 @@ impl App {
     /// Everything else there is to say, which can take up several lines.
     fn show_messages(&mut self, ui: &mut egui::Ui, part: &Part) {
         self.clear_old_outcome(ui, part);
-        match part {
-            Part::Bin(options) if options.label_tab.is_some() => {
-                self.label.show_notes(ui, options);
-            }
-            Part::ShadowBox(_) => self.shadow.show_error(ui),
-            _ => {}
+        if let Part::Bin(options) = part
+            && options.label_tab.is_some()
+        {
+            self.label.show_notes(ui, options);
         }
+        // Whatever the part, as a photo can be dropped on any.
+        self.shadow.show_error(ui);
         if let Some(message) = &self.settings_error {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
@@ -806,6 +856,8 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -813,6 +865,8 @@ mod tests {
 
     use super::*;
     use crate::fonts::{FontList, Fonts};
+    use crate::photo_import;
+    use crate::temp_dir::TempDir;
 
     /// The smallest window without its margins.
     const SMALLEST: egui::Vec2 = egui::vec2(SMALLEST_WINDOW.x - 16.0, SMALLEST_WINDOW.y - 16.0);
@@ -1055,7 +1109,7 @@ mod tests {
     #[test]
     fn a_photo_that_was_not_chosen_does_not_hold_up_other_parts() {
         let mut app = App::default();
-        app.shadow.cancel_loading_for_test();
+        app.shadow.load_for_test().send(Ok(None)).unwrap();
         assert!(app.shadow.is_loading());
         let harness = harness(app);
         assert!(!harness.state().shadow.is_loading());
@@ -1090,6 +1144,200 @@ mod tests {
         harness.get_by_label("Hollow bin").click();
         harness.run();
         harness.get_by_label("Size: 41.5 × 41.5 × 24.55 mm");
+    }
+
+    /// Moves files over the window, or away from it if there are none.
+    fn hover(harness: &mut Harness<'_, App>, paths: &[&Path]) {
+        let file = |path: &&Path| egui::HoveredFile {
+            path: Some(path.to_path_buf()),
+            ..Default::default()
+        };
+        harness.input_mut().hovered_files = paths.iter().map(file).collect();
+        // egui keeps repainting while there are any.
+        harness.run_steps(3);
+    }
+
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            unreachable!("photos are read from their path")
+        }
+    }
+
+    fn drop_files(harness: &mut Harness<'_, App>, paths: &[&Path]) {
+        let input = harness.input_mut();
+        input.hovered_files.clear();
+        for path in paths {
+            input
+                .dropped_files
+                .push(Arc::new(Dropped(path.to_path_buf())));
+        }
+        harness.run();
+    }
+
+    fn wait_for_photo(harness: &mut Harness<'_, App>) {
+        for _ in 0..1000 {
+            harness.run();
+            if !harness.state().shadow.is_loading() {
+                harness.run();
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the photo was not read in time");
+    }
+
+    const DROP: &str = "Drop the photo to add its items to a shadow box";
+    const COVERED: &str = "A photo cannot be added while the help or the settings are open.";
+    const ONE: &str = "Only one photo can be added at a time.";
+    const OPENING: &str = "Another photo is being opened.";
+    const CHECKING: &str =
+        "Another photo is being checked. Add its items to the shadow box first, or cancel it.";
+
+    #[test]
+    fn a_photo_can_be_dropped_on_any_part() {
+        let folder = TempDir::new("dropped-photo");
+        let path = folder.0.join("photo.png");
+        photo_import::tests::save_picture(&path);
+        for (kind, name, _) in KINDS {
+            let mut harness = harness(App {
+                kind,
+                ..App::default()
+            });
+            // X11 can report it twice.
+            hover(&mut harness, &[&path, &path]);
+            harness.get_by_label(DROP);
+            // Taking it away again changes nothing.
+            hover(&mut harness, &[]);
+            assert!(harness.query_by_label(DROP).is_none(), "{name}");
+            assert!(!harness.state().shadow.is_loading(), "{name}");
+
+            drop_files(&mut harness, &[&path]);
+            wait_for_photo(&mut harness);
+            assert_eq!(harness.state().kind, Kind::ShadowBox, "{name}");
+            harness.get_by_label("Cancel photo");
+        }
+    }
+
+    #[test]
+    fn files_that_are_not_photos_are_reported_on_any_part() {
+        let folder = TempDir::new("dropped-file");
+        let path = folder.0.join("notes.txt");
+        std::fs::write(&path, "not a photo").unwrap();
+        for (kind, _, _) in KINDS {
+            for path in [&path, &folder.0] {
+                let mut harness = harness(App {
+                    kind,
+                    ..App::default()
+                });
+                drop_files(&mut harness, &[path]);
+                wait_for_photo(&mut harness);
+                let hint = "Photos can be JPEG, PNG or WebP.";
+                harness.get_by_label_contains(hint);
+                assert_eq!(harness.state().kind, kind);
+                // It is not in the way for ever.
+                let other = if kind == Kind::Bin {
+                    "Baseplate"
+                } else {
+                    "Hollow bin"
+                };
+                harness.get_by_label(other).click();
+                harness.run();
+                assert!(harness.query_by_label_contains(hint).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn only_one_photo_can_be_dropped_at_a_time() {
+        let mut harness = harness(App::default());
+        let paths = ["a.png", "b.png"].map(Path::new);
+        hover(&mut harness, &paths);
+        harness.get_by_label(ONE);
+        drop_files(&mut harness, &paths);
+        harness.get_by_label(ONE);
+        assert!(!harness.state().shadow.is_loading());
+        assert_eq!(harness.state().kind, Kind::Bin);
+    }
+
+    #[test]
+    fn a_dropped_photo_does_not_replace_one_being_checked() {
+        let path = Path::new("photo.png");
+        // Also when the other one is out of sight.
+        for kind in ["Shadow box", "Hollow bin"] {
+            let mut harness = shadow_box();
+            let changed = PhotoSettings {
+                sensitivity: 70.0,
+                ..PhotoSettings::default()
+            };
+            harness.state_mut().shadow.use_photo_settings(changed);
+            harness.get_by_label(kind).click();
+            harness.run();
+            hover(&mut harness, &[path]);
+            harness.get_by_label(CHECKING);
+            drop_files(&mut harness, &[path]);
+            harness.get_by_label(CHECKING);
+            let shadow = &harness.state().shadow;
+            assert!(!shadow.is_loading());
+            assert_eq!(shadow.import_settings_for_test(), Some(changed));
+
+            // The message goes with the photo it is about.
+            harness.get_by_label("Shadow box").click();
+            harness.run();
+            drop_files(&mut harness, &[path]);
+            harness.get_by_label("Cancel photo").click();
+            harness.run();
+            assert!(harness.query_by_label(CHECKING).is_none());
+        }
+    }
+
+    #[test]
+    fn a_dropped_photo_does_not_replace_one_being_opened() {
+        let mut harness = harness(App::default());
+        let sender = harness.state_mut().shadow.load_for_test();
+        hover(&mut harness, &[Path::new("photo.png")]);
+        harness.get_by_label(OPENING);
+        drop_files(&mut harness, &[Path::new("photo.png")]);
+        harness.get_by_label(OPENING);
+        sender
+            .send(Ok(Some(photo_import::tests::loaded())))
+            .unwrap();
+        harness.run();
+        harness.get_by_label("Cancel photo");
+        assert!(harness.query_by_label(OPENING).is_none());
+    }
+
+    #[test]
+    fn photos_cannot_be_dropped_on_the_help_or_the_settings() {
+        for name in ["Help", "Settings"] {
+            let mut harness = harness(App::default());
+            harness.get_by_label(name).click();
+            harness.run();
+            hover(&mut harness, &[Path::new("photo.png")]);
+            harness.get_by_label(COVERED);
+            drop_files(&mut harness, &[Path::new("photo.png")]);
+            assert!(!harness.state().shadow.is_loading(), "{name}");
+            harness.key_press(egui::Key::Escape);
+            harness.run();
+            harness.get_by_label(COVERED);
+        }
+    }
+
+    #[test]
+    fn the_messages_about_dropping_fit_in_the_smallest_window() {
+        let mut harness = shadow_box();
+        harness.set_size(SMALLEST_WINDOW);
+        harness.run();
+        hover(&mut harness, &[Path::new("photo.png")]);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST_WINDOW);
+        let rect = harness.get_by_label(CHECKING).rect();
+        assert!(window.shrink(24.0).contains_rect(rect), "{rect:?}");
     }
 
     #[test]
@@ -1881,7 +2129,7 @@ mod tests {
             kind: Kind::ShadowBox,
             ..App::default()
         };
-        app.shadow.fail_for_test(&message);
+        app.shadow.set_error(Some(message.clone()));
         let mut harness = self::harness(app);
         harness.set_size(SIDEBAR_FROM + egui::Vec2::splat(16.0));
         harness.run();

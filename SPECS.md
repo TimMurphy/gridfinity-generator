@@ -62,6 +62,11 @@ There will not be a command-line version.
 ### Shadow box controls
 
 - **Add items from photo…** opens a photo of items lying on a sheet of white A4 or Letter paper. All four edges of the paper have to be visible, as they give the scale and the angle that the photo was taken from. This can be repeated, and each photo adds its items to the box.
+- A photo can also be dropped on the window, whichever part is showing. While it is over the window, a message over everything says that it can be dropped. Once a photo has been read, dropped or not, the app changes to the shadow box and shows it.
+  - Only one photo can be dropped at a time. None can be dropped while another photo is being opened or checked, as that would lose what was done with it, or while the help or the settings are open. The message over the window says so, and stays above the preview after dropping.
+  - A file that is not a photo, or a folder, gives the same error as in the file dialog. The app does not change to the shadow box then.
+  - An error about a photo stays until the next photo is opened, the one being checked is closed, or another kind of part is chosen.
+  - This works on Windows, macOS and Linux with X11. It does nothing on Linux with Wayland, as winit, the library that egui uses for windows, does not support dropping files there yet. The file dialog works on all of them. Dropping has only been tested with X11.
 - Photos can be JPEG, PNG or WebP. They are turned the right way up, and made smaller if they are over 2,048 pixels on the longer side. HEIC, which iPhones use by default, is not supported: convert those photos first, or set the camera to "Most Compatible".
 - The photo is shown with a line round every item found. Once the paper is found, the photo is aligned: only the paper is shown, straight and as if seen from right above.
   - If the paper was not found, the whole photo is shown instead, with circles to drag to the corners of the paper. Items can be added once all four have been moved.
