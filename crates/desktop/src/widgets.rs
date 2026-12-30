@@ -12,13 +12,14 @@ const SIDEBAR: &str = "sidebar";
 const GAP: f32 = 16.0;
 
 /// Shows controls in a sidebar with this area.
-pub fn sidebar(ui: &mut Ui, area: egui::Rect, add: impl FnOnce(&mut Ui)) {
+pub fn sidebar<R>(ui: &mut Ui, area: egui::Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mark = egui::UiStackInfo::default().with_tag(SIDEBAR);
     let builder = egui::UiBuilder::new().max_rect(area).ui_stack_info(mark);
     ui.scope_builder(builder, |ui| {
         theme::make_roomy(ui);
-        add(ui);
-    });
+        add(ui)
+    })
+    .inner
 }
 
 /// Shows controls in rows of two, as in a sidebar.

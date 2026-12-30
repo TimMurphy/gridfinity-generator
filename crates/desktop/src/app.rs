@@ -40,8 +40,6 @@ const SIDEBAR_FROM: egui::Vec2 = egui::vec2(900.0, 640.0);
 /// its plan and preview in this.
 pub const SMALLEST_WINDOW: egui::Vec2 = egui::vec2(480.0, 508.0);
 const SIDEBAR_WIDTH: f32 = 400.0;
-/// Height of the buttons at the bottom of the sidebar.
-const BUTTONS_HEIGHT: f32 = 66.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -256,6 +254,7 @@ impl App {
                 self.send_button(ui, egui::Vec2::ZERO);
                 self.reset_button(ui);
             });
+            self.show_size_message(ui, &part);
             self.show_messages(ui, &part);
             ui.add_space(8.0);
             self.show_part(ui, &part);
@@ -263,23 +262,16 @@ impl App {
         }
 
         let (side, main) = space.split_left_right_at_x(space.left() + SIDEBAR_WIDTH);
-        let (controls, buttons) = side.split_top_bottom_at_y(side.bottom() - BUTTONS_HEIGHT);
-        sidebar(ui, controls, |ui| self.show_controls(ui));
-        sidebar(ui, buttons, |ui| {
-            let full = egui::vec2(ui.available_width(), 32.0);
-            ui.vertical_centered(|ui| self.send_button(ui, full));
-            ui.columns(Format::ALL.len(), |columns| {
-                for (ui, format) in columns.iter_mut().zip(Format::ALL) {
-                    let width = ui.available_width();
-                    let size = egui::vec2(width, 28.0);
-                    ui.vertical_centered(|ui| self.save_button(ui, format, size));
-                }
-            });
+        let part = sidebar(ui, side, |ui| {
+            self.show_controls(ui);
+            self.sidebar_buttons(ui);
+            let part = self.part();
+            self.show_size_message(ui, &part);
+            part
         });
         let main = main.with_min_x(main.left() + 12.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             theme::make_roomy(ui);
-            let part = self.part();
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(size_text(&part)).size(18.0))
                     .on_hover_text("Outside length, width and height");
@@ -390,6 +382,18 @@ impl App {
         self.busy.is_none() && !self.shadow.is_loading() && !is_waiting
     }
 
+    /// The buttons for saving and sending, as wide as the sidebar.
+    fn sidebar_buttons(&mut self, ui: &mut egui::Ui) {
+        let full = egui::vec2(ui.available_width(), 32.0);
+        ui.vertical_centered(|ui| self.send_button(ui, full));
+        ui.columns(Format::ALL.len(), |columns| {
+            for (ui, format) in columns.iter_mut().zip(Format::ALL) {
+                let size = egui::vec2(ui.available_width(), 28.0);
+                ui.vertical_centered(|ui| self.save_button(ui, format, size));
+            }
+        });
+    }
+
     fn save_buttons(&mut self, ui: &mut egui::Ui) {
         for format in Format::ALL {
             self.save_button(ui, format, egui::Vec2::ZERO);
@@ -495,7 +499,15 @@ impl App {
         }
     }
 
-    /// Everything there is to say, which can take up several lines.
+    /// Says so if a size is not as asked for. This goes below the buttons, so that
+    /// they do not move.
+    fn show_size_message(&mut self, ui: &mut egui::Ui, part: &Part) {
+        if let Part::Bin(options) = part {
+            self.label.show_size_used(ui, options);
+        }
+    }
+
+    /// Everything else there is to say, which can take up several lines.
     fn show_messages(&mut self, ui: &mut egui::Ui, part: &Part) {
         self.clear_old_outcome(ui, part);
         match part {
@@ -1366,6 +1378,8 @@ mod tests {
             ..app_with_font()
         };
         bin.label.show_all_for_test();
+        // Too long for the bin, which adds a message.
+        bin.label.choices.text = "M3 bolts, 10 mm".to_owned();
         let baseplate = App {
             kind: Kind::Baseplate,
             magnet_holes: true,
@@ -1376,10 +1390,10 @@ mod tests {
         shadow_box.get_by_label("Add items").click();
         shadow_box.run();
         shadow_box.get_by_label("Magnet holes").click();
-        for (mut harness, last) in [
-            (harness(bin), "Text colour"),
-            (harness(baseplate), "Head diameter"),
-            (shadow_box, "Delete"),
+        for (mut harness, last, end) in [
+            (harness(bin), "Text colour", "Text made smaller"),
+            (harness(baseplate), "Head diameter", "Save STL"),
+            (shadow_box, "Delete", "Save STL"),
         ] {
             // With a margin all round.
             const MARGIN: f32 = 8.0;
@@ -1390,18 +1404,50 @@ mod tests {
             let lowest = harness.query_all_by_label(last).map(|node| node.rect());
             let lowest = lowest.reduce(|a, b| a.union(b)).unwrap();
             let bottom = MARGIN + SIDEBAR_FROM.y;
-            let end = bottom - BUTTONS_HEIGHT;
-            assert!(lowest.bottom() <= end - 4.0, "{last} {lowest:?}");
+            let send = harness.get_by_label("Send to slicer").rect();
+            let gap = send.top() - lowest.bottom();
+            assert!((4.0..=20.0).contains(&gap), "{last} {gap}");
             let role = egui::accesskit::Role::SpinButton;
             for node in harness.query_all_by_role(role) {
                 let rect = node.rect();
                 assert!(rect.right() <= MARGIN + SIDEBAR_WIDTH, "{rect:?}");
-                assert!(rect.bottom() <= end, "{rect:?}");
+                assert!(rect.bottom() <= send.top(), "{rect:?}");
             }
-            for name in ["Send to slicer", "Save STL…", "Save 3MF…"] {
+            for name in ["Save STL…", "Save 3MF…"] {
                 let rect = harness.get_by_label(name).rect();
-                assert!(rect.top() >= end && rect.bottom() <= bottom, "{rect:?}");
+                assert!(rect.top() >= send.bottom(), "{rect:?}");
+                assert!(rect.bottom() <= bottom, "{rect:?}");
             }
+            let rect = harness.get_by_label_contains(end).rect();
+            assert!(rect.bottom() <= bottom, "{end} {rect:?}");
+        }
+    }
+
+    #[test]
+    fn a_message_about_a_size_does_not_move_the_buttons() {
+        for size in [SMALLEST_WINDOW, egui::vec2(1600.0, 1000.0)] {
+            let mut app = app_with_font();
+            app.label.tab = true;
+            app.label.choices.text = "M3 bolts, 10 mm".to_owned();
+            app.label.choices.size = 1.0;
+            let mut harness = harness(app);
+            harness.set_size(size);
+            harness.run();
+            let names = ["Send to slicer", "Save STL…", "Save 3MF…"];
+            let buttons =
+                |harness: &Harness<'_, App>| names.map(|name| harness.get_by_label(name).rect());
+            let message = "Text made smaller to fit";
+            let before = buttons(&harness);
+            assert!(harness.query_by_label_contains(message).is_none());
+
+            harness.state_mut().label.choices.size = 12.0;
+            harness.run();
+            assert_eq!(buttons(&harness), before);
+            let rect = harness.get_by_label_contains(message).rect();
+            for button in before {
+                assert!(rect.top() >= button.bottom(), "{rect:?} {button:?}");
+            }
+            assert!(rect.left() < SIDEBAR_WIDTH, "{rect:?}");
         }
     }
 

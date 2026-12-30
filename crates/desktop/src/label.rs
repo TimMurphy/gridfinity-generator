@@ -134,7 +134,13 @@ impl LabelForm {
         if let Some((_, Err(message))) = &self.font {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
-        self.show_fit(ui, bin);
+        if let Some(fit) = self.fit(bin)
+            && !fit.missing.is_empty()
+        {
+            let missing: String = fit.missing.iter().collect();
+            let message = format!("Not in this font, so left out: {missing}");
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
     }
 
     /// Reads the chosen font if it is not the last one read.
@@ -151,25 +157,23 @@ impl LabelForm {
         }
     }
 
-    /// Says so if the text on this bin is not as asked for.
-    fn show_fit(&mut self, ui: &mut egui::Ui, bin: &BinOptions) {
-        let Some(text) = bin.label_tab.as_ref().and_then(|tab| tab.text.as_ref()) else {
-            return;
-        };
-        if self.fit.as_ref().is_none_or(|(last, _)| last != bin) {
-            self.fit = Some((bin.clone(), text_fit(bin)));
-        }
-        let Some((_, fit)) = &self.fit else { return };
-        if let Some(size) = fit.size
-            && size < text.size
+    /// Says so if the text on this bin is smaller than asked for.
+    pub fn show_size_used(&mut self, ui: &mut egui::Ui, bin: &BinOptions) {
+        let wanted = self.choices.size;
+        if let Some(size) = self.fit(bin).and_then(|fit| fit.size)
+            && size < wanted
         {
             ui.label(format!("Text made smaller to fit: {size:.1} mm"));
         }
-        if !fit.missing.is_empty() {
-            let missing: String = fit.missing.iter().collect();
-            let message = format!("Not in this font, so left out: {missing}");
-            ui.colored_label(ui.visuals().error_fg_color, message);
+    }
+
+    /// How the text comes out on this bin, or `None` if it has no text.
+    fn fit(&mut self, bin: &BinOptions) -> Option<&TextFit> {
+        bin.label_tab.as_ref()?.text.as_ref()?;
+        if self.fit.as_ref().is_none_or(|(last, _)| last != bin) {
+            self.fit = Some((bin.clone(), text_fit(bin)));
         }
+        self.fit.as_ref().map(|(_, fit)| fit)
     }
 }
 
