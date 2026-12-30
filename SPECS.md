@@ -98,21 +98,33 @@ There will not be a command-line version.
 - A **Settings** button beside **Help**, or Ctrl+comma, opens the settings over the rest of the window. Every value that the app starts with has a setting. Limits, such as the largest bin, do not.
 - There are four pages:
 
-| Page                | Settings                                                                                                                                     |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| General             | Kind of part, length, width, height, colour, starting view of the preview, opening maximised or else the size of the window                  |
-| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                |
-| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                       |
-| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices |
+| Page                | Settings                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| General             | Kind of part, length, width, height, colour, starting view of the preview, opening maximised or else the size of the window, checking for new versions |
+| Bins and baseplates | Stacking lip, label tab, scoop and its radius, magnet holes and the size of the magnet, screw holes and the size of the screw                          |
+| Labels              | Side, position, text, font, bold, italic, underline, raised or engraved, size, height or depth, colour                                                 |
+| Shadow boxes        | Stacking lip, clearance, pocket depth, space between new items, finger scoop with its width and how far it goes past the item, photo choices           |
 
 - Changing a setting does not change the part in the window. The app starts with the new values the next time it opens. New items in a shadow box, the next photo and **Reset view** use them once the settings are closed.
 - **Use now** also changes the controls in the window to the settings. Items in a shadow box stay as they are, and a photo that is open changes too.
 - **Copy from window** changes the settings to what the controls in the window are.
-- **Restore original** changes every setting on all pages back to what it is in a new installation.
+- **Restore original** changes every setting on all pages back to what it is in a new installation. It leaves out whether to [check for new versions](#new-versions), as that is an answer from the user and not a starting value.
 - Settings are saved when they are closed, or when the app closes. If that fails, the app says so.
 - They are in `gridfinity-generator/settings.txt` in `$XDG_CONFIG_HOME`, or `~/.config` if that is not set: a text file with a line such as `length = 1` for each setting. Values that make no sense are replaced by the original ones, and the app names them. Closing the settings repairs the file. Numbers outside the limits are moved to the nearest one allowed.
 - The font is kept by name. If it is not installed, the system's sans-serif font is used until it is.
 - The defaults given in the rest of this document are those of a new installation.
+
+### New versions
+
+- The app can show a message with a link when a newer version has been released. It does not download or install anything, as the releases are not signed. This is all that it uses the internet for.
+- It asks first, over the rest of the window: **Check for new versions** or **Do not check**. Nothing is sent before the user agrees. Closing the question is not an answer, so it comes back the next time the app opens. Existing installations are asked too.
+- The answer can be changed under **Settings > General**, and counts once the settings are closed. It is `check for new versions` in the settings file: `ask`, `on` or `off`. If the file could not be read properly, the app does not ask until closing the settings has repaired it.
+- When it is on, the app checks once each time it opens. It asks `https://github.com/TimMurphy/gridfinity-generator/releases/latest` where the page of the latest release is, and does not open that page. Drafts and pre-releases do not count.
+- GitHub sees the user's IP address, as any website does. The app sends nothing else about the user: no version, system details or cookies, and the same name, `gridfinity-generator`, for everyone.
+- The check runs in the background for at most about 10 seconds, and does not delay opening or closing the app. If it fails, as when offline, the app says nothing.
+- The reply is not trusted. It has to be the address of a release of this project with a version of exactly three numbers, which are compared as numbers. The link always goes to the address above, and never to one from the reply.
+- The message is above the preview until the app closes or checking is switched off. It does not appear while the mouse button is down, as it moves the plan of a shadow box.
+- The connection uses [ureq](https://github.com/algesten/ureq) and [rustls](https://github.com/rustls/rustls) with the system's certificates, and any proxy in the usual environment variables.
 
 ### Help
 

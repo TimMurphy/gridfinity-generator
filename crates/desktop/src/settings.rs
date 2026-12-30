@@ -14,6 +14,7 @@ use gridfinity::{
 
 use crate::app::{Kind, MAX_UNITS};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
+use crate::new_version::VersionCheck;
 use crate::part::{Colours, colour_code, read_colour};
 use crate::photo_import::{PhotoSettings, SENSITIVITIES};
 use crate::save::replace_file;
@@ -53,6 +54,8 @@ pub struct Settings {
     pub clearance: f64,
     pub new_items: NewItems,
     pub photo: PhotoSettings,
+    /// Not something to start with, but the user's answer to a question.
+    pub version_check: VersionCheck,
 }
 
 impl Default for Settings {
@@ -81,6 +84,7 @@ impl Default for Settings {
             clearance: 0.5,
             new_items: NewItems::default(),
             photo: PhotoSettings::default(),
+            version_check: VersionCheck::Ask,
         }
     }
 }
@@ -146,6 +150,11 @@ named!(TextStyle {
 named!(Paper {
     A4: "A4",
     Letter: "Letter"
+});
+named!(VersionCheck {
+    Ask: "ask",
+    On: "on",
+    Off: "off"
 });
 
 impl Value<'_> {
@@ -214,6 +223,14 @@ pub fn deepest_of_all() -> f64 {
 }
 
 impl Settings {
+    /// Those of a new installation, but with the user's answer about new versions.
+    pub fn original(&self) -> Self {
+        Self {
+            version_check: self.version_check,
+            ..Self::default()
+        }
+    }
+
     /// Every value with its name in the file. Taking the settings apart without `..`
     /// means that a new value cannot be forgotten here.
     fn each(&mut self, mut visit: impl FnMut(&'static str, Value<'_>)) {
@@ -252,6 +269,7 @@ impl Settings {
             clearance,
             new_items,
             photo: PhotoSettings { paper, sensitivity },
+            version_check,
         } = self;
         let LabelChoices {
             side,
@@ -288,6 +306,7 @@ impl Settings {
         visit("window height", Whole(window_height, WINDOW_HEIGHTS));
         visit("view turn", Number(turn, VIEW_TURNS));
         visit("view tilt", Number(tilt, VIEW_TILTS));
+        visit("check for new versions", Name(version_check));
 
         visit("stacking lip", Switch(stacking_lip));
         visit("label tab", Switch(label_tab));
@@ -428,7 +447,14 @@ pub mod tests {
             Value::Text(value, _) => *value = format!("My {name} = #1"),
             Value::Name(value) => {
                 let old = value.name();
-                let others = ["baseplate", "left", "top aligned", "engraved", "Letter"];
+                let others = [
+                    "baseplate",
+                    "left",
+                    "top aligned",
+                    "engraved",
+                    "Letter",
+                    "off",
+                ];
                 assert!(others.iter().any(|name| value.set(name)) && value.name() != old);
             }
         });

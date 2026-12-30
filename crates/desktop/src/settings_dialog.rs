@@ -9,6 +9,7 @@ use gridfinity::{
 use crate::app::{KINDS, MAX_UNITS, magnet_boxes, millimetres_box, screw_boxes};
 use crate::fonts::Fonts;
 use crate::label;
+use crate::new_version::VersionCheck;
 use crate::photo_import::{PAPERS, SENSITIVITIES};
 use crate::settings::{
     GAPS, Settings, VIEW_TILTS, VIEW_TURNS, WINDOW_HEIGHTS, WINDOW_WIDTHS, deepest_of_all,
@@ -104,11 +105,11 @@ impl SettingsDialog {
                 {
                     action = Some(Action::CopyControls);
                 }
-                let original = Settings::default();
+                let original = settings.original();
                 let button = egui::Button::new("Restore original");
                 if ui
                     .add_enabled(*settings != original, button)
-                    .on_hover_text("Change every setting on all pages back")
+                    .on_hover_text("Change every setting on all pages back, but not whether to check for new versions")
                     .clicked()
                 {
                     *settings = original;
@@ -186,6 +187,18 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
         whole_box(ui, "Window width", width, WINDOW_WIDTHS);
         whole_box(ui, "Window height", height, WINDOW_HEIGHTS);
     }
+    let mut checks = settings.version_check == VersionCheck::On;
+    let response = switch(ui, &mut checks, "Check for new versions");
+    if response.changed() {
+        settings.version_check = if checks {
+            VersionCheck::On
+        } else {
+            VersionCheck::Off
+        };
+    }
+    response.on_hover_text(
+        "Asks GitHub each time the app opens. GitHub sees your IP address, and nothing else about you.",
+    );
 }
 
 fn parts(ui: &mut egui::Ui, settings: &mut Settings) {

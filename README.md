@@ -10,6 +10,8 @@ It makes three kinds of part, at a size you choose and with a 3D preview:
 
 Press F1 in the app for help, including how to take a good photo. Every value that the app starts with can be changed under **Settings**.
 
+The app works offline. If you agree, it asks GitHub for the latest version each time it opens, and shows a link if there is a newer one. GitHub then sees your IP address, but the app sends nothing else about you.
+
 **Status:** all of the above works. The Linux and Windows versions have been tested, but not the macOS one. Shadow boxes have not been tested much with real photos, so print a small one first.
 
 See [SPECS.md](SPECS.md) for the design, dimensions and supported platforms.
@@ -20,7 +22,7 @@ Get the file for your system from the [latest release](https://github.com/TimMur
 
 ## Development
 
-The desktop app is in [crates/desktop](crates/desktop) and the geometry library is in [crates/gridfinity](crates/gridfinity). You need a stable [Rust](https://rustup.rs/) toolchain.
+The desktop app is in [crates/desktop](crates/desktop) and the geometry library is in [crates/gridfinity](crates/gridfinity). You need a stable [Rust](https://rustup.rs/) toolchain and a C compiler.
 
 Run the app:
 
