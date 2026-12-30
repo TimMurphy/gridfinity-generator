@@ -11,6 +11,7 @@ use gridfinity::{
 };
 
 use crate::app::MAX_UNITS;
+use crate::bed::Splits;
 use crate::drawer::{DRAWERS, SPACES};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
 use crate::part::Colours;
@@ -25,10 +26,10 @@ pub const EXTENSION: &str = "gridfinity";
 /// The format that this version of the app writes. It reads this one and all before it.
 /// Raise it whenever a value is added or means something else, so that older versions of
 /// the app do not open a part that they would change.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// The values that are not in the first format, each with the format that it came with.
 /// Older files get them from [`blank`].
-const ADDED: [(&str, u32); 0] = [];
+const ADDED: [(&str, u32); 2] = [("split bin", 2), ("split shadow box", 2)];
 
 // Files can come from anyone, so everything has a limit. These are far more than real
 // parts have, but not enough to stop the app from responding.
@@ -89,7 +90,12 @@ fn each_value(
             diameter: screw_diameter,
             head_diameter,
         },
-        is_split,
+        splits:
+            Splits {
+                bin: split_bin,
+                shadow_box: split_shadow_box,
+                baseplate: split_baseplate,
+            },
         stacking_lip,
         scoop,
         scoop_radius,
@@ -136,7 +142,9 @@ fn each_value(
     visit("screw holes", Switch(screw_holes))?;
     visit("screw diameter", Number(screw_diameter, Screw::DIAMETERS))?;
     visit("screw head diameter", Number(head_diameter, all_heads()))?;
-    visit("split baseplate", Switch(is_split))?;
+    visit("split baseplate", Switch(split_baseplate))?;
+    visit("split bin", Switch(split_bin))?;
+    visit("split shadow box", Switch(split_shadow_box))?;
     visit("label side", Name(side))?;
     visit("label position", Name(position))?;
     visit("label text", Quoted(label_text, LONGEST_TEXT))?;
@@ -590,21 +598,97 @@ finger scoop = off
 [end]
 "##;
 
+    /// A file of the second format, which added cutting bins and shadow boxes. Never change this, as people have such files.
+    const SECOND_FORMAT: &str = r##"# Project of Gridfinity Generator
+format = 2
+part = baseplate
+length = 2
+width = 2
+height = 4
+colour = #A5A5A5
+stacking lip = off
+label tab = on
+scoop = on
+scoop radius = 9.75
+magnet holes = on
+magnet diameter = 5.75
+magnet thickness = 1.75
+fit to drawer = on
+drawer length = 199.75
+drawer width = 149.75
+drawer space = 0.75
+drawer length edging = left
+drawer width edging = front
+screw holes = on
+screw diameter = 2.75
+screw head diameter = 5.75
+split baseplate = on
+split bin = on
+split shadow box = on
+label side = left
+label position = top aligned
+label text = " \\ "label text"\u0009= #1 "
+label font = " \\ "label font"\u0009= #1 "
+label bold = on
+label italic = on
+label underline = on
+label style = engraved
+label size = 4.75
+label text height = 0.35
+label text colour = #5A5A5A
+shadow box stacking lip = on
+clearance = 0.25
+
+[item]
+outline = -50 -5, 50 -5.1, 49 5, -48 6
+scale = 1.07
+right = -3
+back = 12.5
+turn = 90
+pocket depth = 12
+finger scoop = on
+scoop along = 0.30000000000000004
+scoop across = -7
+scoop turn = 0.3333333333333333
+scoop length = 41
+scoop width = 20
+
+[item]
+outline = -16.666666666666668 -1.6666666666666667, 16.666666666666668 -1.7, 16.333333333333332 1.6666666666666667, -16 2
+scale = 0.8200000000000001
+right = -3.25
+back = 12.25
+turn = 89.75
+pocket depth = 11.75
+finger scoop = off
+
+[end]
+"##;
+
     #[test]
     fn files_of_the_first_format_open_the_same_for_ever() {
-        let part = from_text(FIRST_FORMAT).unwrap();
+        let mut expected = changed();
+        // Bins and shadow boxes were never cut.
+        expected.splits.bin = false;
+        expected.splits.shadow_box = false;
+        assert_eq!(from_text(FIRST_FORMAT), Ok(expected));
+    }
+
+    #[test]
+    fn files_of_the_second_format_open_the_same_for_ever() {
+        let part = from_text(SECOND_FORMAT).unwrap();
         assert_eq!(part, changed());
         // This fails if the file has other values now. Raise `FORMAT` then, add the new
         // values to `ADDED`, and add a file and a test for the new format.
-        assert_eq!(FORMAT, 1);
-        assert_eq!(to_text(&part), FIRST_FORMAT);
+        assert_eq!(FORMAT, 2);
+        assert_eq!(to_text(&part), SECOND_FORMAT);
     }
 
     #[test]
     fn windows_line_ends_and_comments_change_nothing() {
-        let text = FIRST_FORMAT.replace('\n', "\r\n");
+        let text = SECOND_FORMAT.replace('\n', "\r\n");
         let text = format!("\u{feff}# A comment\r\n\r\n{text}\r\n");
-        assert_eq!(from_text(&text), from_text(FIRST_FORMAT));
+        assert_eq!(from_text(&text), from_text(SECOND_FORMAT));
     }
 
     #[test]
@@ -620,8 +704,8 @@ finger scoop = off
     #[test]
     fn files_that_make_no_sense_are_refused_with_a_reason() {
         let change = |from: &str, to: &str| {
-            assert!(FIRST_FORMAT.contains(from), "{from}");
-            FIRST_FORMAT.replacen(from, to, 1)
+            assert!(SECOND_FORMAT.contains(from), "{from}");
+            SECOND_FORMAT.replacen(from, to, 1)
         };
         let not_a_project = "not a project";
         for (text, reason) in [
@@ -629,8 +713,8 @@ finger scoop = off
             ("solid bin".to_owned(), not_a_project),
             ("length = 1".to_owned(), not_a_project),
             ("\u{0}\u{fffd}=\n".repeat(100), not_a_project),
-            (change("format = 1", "format = 0"), not_a_project),
-            ("format = 2\nnobody = knows".to_owned(), "Update the app"),
+            (change("format = 2", "format = 0"), not_a_project),
+            ("format = 3\nnobody = knows".to_owned(), "Update the app"),
             (
                 change("length = 2", "length = 24"),
                 "“length” cannot be “24”",
@@ -676,7 +760,7 @@ finger scoop = off
 
     #[test]
     fn no_start_of_a_file_is_taken_for_all_of_it() {
-        let whole = FIRST_FORMAT.trim_end();
+        let whole = SECOND_FORMAT.trim_end();
         for (end, _) in whole.char_indices() {
             assert!(from_text(&whole[..end]).is_err(), "{end}");
         }
@@ -774,7 +858,7 @@ finger scoop = off
         let path = dir.0.join("part.gridfinity");
         let error = open(&path).unwrap_err();
         assert!(error.starts_with("Could not open"), "{error}");
-        let mut large = FIRST_FORMAT.to_owned();
+        let mut large = SECOND_FORMAT.to_owned();
         large.push_str(&" ".repeat(LARGEST_FILE as usize));
         fs::write(&path, large).unwrap();
         assert!(open(&path).unwrap_err().contains("too large"));

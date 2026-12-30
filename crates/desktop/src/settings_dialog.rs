@@ -30,14 +30,16 @@ const HEIGHT: f32 = 215.0;
 enum Page {
     #[default]
     Start,
+    Printer,
     Bins,
     Baseplates,
     Label,
     ShadowBoxes,
 }
 
-const PAGES: [(Page, &str, &str); 5] = [
+const PAGES: [(Page, &str, &str); 6] = [
     (Page::Start, "General", ""),
+    (Page::Printer, "Printer", ""),
     (Page::Bins, "Bins", ""),
     (Page::Baseplates, "Baseplates", ""),
     (Page::Label, "Labels", ""),
@@ -90,6 +92,7 @@ impl SettingsDialog {
             dialog_page(ui, self.page, HEIGHT, buttons, |ui| {
                 rows(ui, |ui| match self.page {
                     Page::Start => general(ui, settings),
+                    Page::Printer => printer(ui, settings),
                     Page::Bins => bins(ui, settings),
                     Page::Baseplates => baseplates(ui, settings),
                     Page::Label => self.label(ui, settings, fonts),
@@ -175,19 +178,6 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     field(ui, "Colour", |ui| {
         colour_box(ui, "colour", &mut settings.colours.body)
     });
-    let hint = "For the rough weight beside the size of the part, which changes straight away";
-    let density = egui::DragValue::new(&mut settings.density)
-        .range(DENSITIES)
-        .speed(0.01)
-        .max_decimals(2)
-        .suffix(" g/cm³");
-    field(ui, "Filament density", |ui| ui.add(density))
-        .on_hover_text(format!("{hint}. PLA is about 1.24, and PETG about 1.27."));
-    let infill = egui::DragValue::new(&mut settings.infill)
-        .range(INFILLS)
-        .suffix("%");
-    field(ui, "Infill", |ui| ui.add(infill))
-        .on_hover_text(format!("{hint}. Your slicer has its own setting for it."));
     let [turn, tilt] = &mut settings.view;
     for (name, value, range) in [
         ("Preview turn", turn, VIEW_TURNS),
@@ -220,6 +210,24 @@ fn general(ui: &mut egui::Ui, settings: &mut Settings) {
     }
 }
 
+/// What has no control in the window, as it goes with the printer and not with the part.
+fn printer(ui: &mut egui::Ui, settings: &mut Settings) {
+    let hint = "For the rough weight beside the size of the part, which changes straight away";
+    let density = egui::DragValue::new(&mut settings.density)
+        .range(DENSITIES)
+        .speed(0.01)
+        .max_decimals(2)
+        .suffix(" g/cm³");
+    field(ui, "Filament density", |ui| ui.add(density))
+        .on_hover_text(format!("{hint}. PLA is about 1.24, and PETG about 1.27."));
+    let infill = egui::DragValue::new(&mut settings.infill)
+        .range(INFILLS)
+        .suffix("%");
+    field(ui, "Infill", |ui| ui.add(infill))
+        .on_hover_text(format!("{hint}. Your slicer has its own setting for it."));
+    bed_boxes(ui, &mut settings.bed);
+}
+
 fn bins(ui: &mut egui::Ui, settings: &mut Settings) {
     switch(ui, &mut settings.stacking_lip, "Stacking lip");
     switch(ui, &mut settings.label_tab, "Label tab");
@@ -230,6 +238,7 @@ fn bins(ui: &mut egui::Ui, settings: &mut Settings) {
     switch(ui, &mut settings.magnet_holes, "Magnet holes")
         .on_hover_text("In shadow boxes and baseplates as well");
     magnet_boxes(ui, &mut settings.magnet);
+    split_switch(ui, &mut settings.splits.bin);
 }
 
 fn baseplates(ui: &mut egui::Ui, settings: &mut Settings) {
@@ -237,12 +246,12 @@ fn baseplates(ui: &mut egui::Ui, settings: &mut Settings) {
     drawer_boxes(ui, &mut settings.drawer);
     switch(ui, &mut settings.screw_holes, "Screw holes");
     screw_boxes(ui, &mut settings.screw);
-    split_switch(ui, &mut settings.split);
-    bed_boxes(ui, &mut settings.bed);
+    split_switch(ui, &mut settings.splits.baseplate);
 }
 
 fn shadow_boxes(ui: &mut egui::Ui, settings: &mut Settings) {
     switch(ui, &mut settings.shadow_lip, "Stacking lip");
+    split_switch(ui, &mut settings.splits.shadow_box);
     millimetres_box(ui, "Clearance", &mut settings.clearance, CLEARANCES)
         .on_hover_text("Space round every item");
     let items = &mut settings.new_items;

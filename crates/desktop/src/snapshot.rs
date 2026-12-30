@@ -3,6 +3,7 @@
 use gridfinity::{BinUnits, Drawer, Item, Magnet, Screw};
 
 use crate::app::Kind;
+use crate::bed::Splits;
 use crate::label::LabelChoices;
 use crate::part::Colours;
 use crate::settings::Settings;
@@ -22,7 +23,7 @@ pub struct Snapshot {
     pub drawer: Drawer,
     pub screw_holes: bool,
     pub screw: Screw,
-    pub is_split: bool,
+    pub splits: Splits,
     pub stacking_lip: bool,
     pub scoop: bool,
     pub scoop_radius: f64,
@@ -48,7 +49,7 @@ impl Snapshot {
             drawer: settings.drawer,
             screw_holes: settings.screw_holes,
             screw: settings.screw,
-            is_split: settings.split,
+            splits: settings.splits,
             stacking_lip: settings.stacking_lip,
             scoop: settings.scoop,
             scoop_radius: settings.scoop_radius,

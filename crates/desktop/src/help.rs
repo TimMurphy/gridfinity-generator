@@ -82,7 +82,7 @@ impl Topic {
                 ),
                 (
                     "Split for print bed:",
-                    "cuts a baseplate into pieces that fit on the bed in the settings.",
+                    "cuts a large part into pieces that fit on the bed in the settings. Glue those of bins and shadow boxes together.",
                 ),
             ],
             Self::Photos => &[

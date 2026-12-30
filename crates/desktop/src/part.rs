@@ -1,6 +1,7 @@
 use gridfinity::{
     BaseplateOptions, BaseplateUnits, BinOptions, BinUnits, Edging, Filling, Magnet, Mesh,
     ShadowBoxOptions, Split, baseplate, hollow_bin, hollow_bin_parts, shadow_box, split_baseplate,
+    split_bin,
 };
 
 /// The longest text to put in a file name.
@@ -11,13 +12,12 @@ pub fn hundredths(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Something the app can show and save.
+/// Something the app can show and save. It is cut into pieces if there is a split.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
-    Bin(BinOptions),
-    /// Cut into pieces if there is a split.
+    Bin(BinOptions, Option<Split>),
     Baseplate(BaseplateOptions, Option<Split>),
-    ShadowBox(ShadowBoxOptions),
+    ShadowBox(ShadowBoxOptions, Option<Split>),
 }
 
 /// The meshes to print in different colours.
@@ -74,101 +74,157 @@ impl Part {
     /// Outside length, width and height in millimetres.
     pub fn outside_size(&self) -> [f64; 3] {
         match self {
-            Self::Bin(options) => options.outside_size(),
+            Self::Bin(options, _) => options.outside_size(),
             Self::Baseplate(options, _) => options.outside_size(),
-            Self::ShadowBox(options) => options.outside_size(),
+            Self::ShadowBox(options, _) => options.outside_size(),
         }
     }
 
     /// Like [`Self::outside_size`], but with the gaps between any pieces.
     pub fn preview_size(&self) -> [f64; 3] {
+        let whole = self.outside_size();
+        self.split()
+            .map_or(whole, |split| split.outside_size(whole))
+    }
+
+    /// Where it is cut, if it is.
+    pub fn split(&self) -> Option<&Split> {
         match self {
-            Self::Baseplate(options, Some(split)) => split.outside_size(options),
-            _ => self.outside_size(),
+            Self::Bin(_, split) | Self::Baseplate(_, split) | Self::ShadowBox(_, split) => {
+                split.as_ref()
+            }
         }
     }
 
     /// The same part without its label or items.
     pub fn without_details(&self) -> Self {
         match self {
-            Self::Bin(options) => Self::Bin(BinOptions {
-                label_tab: None,
-                ..options.clone()
-            }),
-            Self::Baseplate(options, split) => Self::Baseplate(*options, split.clone()),
-            Self::ShadowBox(options) => Self::ShadowBox(ShadowBoxOptions {
-                items: Vec::new(),
-                clearance: 0.0,
-                ..*options
-            }),
-        }
-    }
-
-    /// The whole part as one mesh, for formats that only hold one.
-    pub fn mesh(&self) -> Mesh {
-        match self {
-            Self::Bin(options) => hollow_bin(options),
-            Self::Baseplate(options, None) => baseplate(options),
-            Self::Baseplate(..) => {
-                let pieces = self.baseplate_pieces().into_iter().map(|(_, mesh)| mesh);
-                Mesh::joined(&pieces.collect::<Vec<_>>())
+            Self::Bin(options, split) => {
+                let options = BinOptions {
+                    label_tab: None,
+                    ..options.clone()
+                };
+                Self::Bin(options, split.clone())
             }
-            Self::ShadowBox(options) => shadow_box(options),
+            Self::Baseplate(options, split) => Self::Baseplate(*options, split.clone()),
+            Self::ShadowBox(options, split) => {
+                let options = ShadowBoxOptions {
+                    items: Vec::new(),
+                    clearance: 0.0,
+                    ..*options
+                };
+                Self::ShadowBox(options, split.clone())
+            }
         }
     }
 
-    /// The pieces that a baseplate is cut into, with their names, as they go on the
-    /// print bed. There are none if it is whole.
-    pub fn baseplate_pieces(&self) -> Vec<(String, Mesh)> {
-        let Self::Baseplate(options, Some(split)) = self else {
-            return Vec::new();
+    /// The whole part as one mesh, for formats that only hold one. Any pieces are apart,
+    /// as they go on the print bed.
+    pub fn mesh(&self) -> Mesh {
+        // Raised text is one with the bin here.
+        let whole = || match self {
+            Self::Bin(options, _) => hollow_bin(options),
+            Self::Baseplate(options, _) => baseplate(options),
+            Self::ShadowBox(options, _) => shadow_box(options),
+        };
+        let Some(split) = self.split() else {
+            return whole();
+        };
+        let mut mesh = Mesh::joined(&match self {
+            Self::Baseplate(options, _) => split_baseplate(options, split),
+            Self::Bin(..) | Self::ShadowBox(..) => split_bin(&whole(), split),
+        });
+        if split.turned {
+            mesh.turn();
+        }
+        mesh
+    }
+
+    /// What goes in a file that can hold several objects, with a name for each: the
+    /// whole part, or the pieces that it is cut into as they go on the print bed.
+    pub fn objects(&self) -> Vec<(String, Pieces)> {
+        let Some(split) = self.split() else {
+            return vec![(self.name().to_owned(), self.whole())];
         };
         let columns = split.columns.len();
-        let meshes = split_baseplate(options, split).into_iter().enumerate();
-        let pieces = meshes.map(|(i, mut mesh)| {
+        let objects = self.cut(split).into_iter().enumerate();
+        let objects = objects.map(|(i, mut piece)| {
             if split.turned {
-                mesh.turn();
+                piece.body.turn();
+                piece.text.iter_mut().for_each(Mesh::turn);
             }
             let (row, column) = (i / columns + 1, i % columns + 1);
-            (format!("Baseplate, row {row}, column {column}"), mesh)
+            let name = format!("{}, row {row}, column {column}", self.name());
+            (name, piece)
         });
-        pieces.collect()
+        objects.collect()
     }
 
-    /// What the preview shows. A baseplate that is cut is never turned here.
+    /// What the preview shows. A part that is cut is never turned here.
     pub fn pieces(&self) -> Pieces {
-        match self {
-            Self::Bin(options) => {
+        let Some(split) = self.split() else {
+            return self.whole();
+        };
+        let (bodies, texts): (Vec<_>, Vec<_>) = self
+            .cut(split)
+            .into_iter()
+            .map(|piece| (piece.body, piece.text))
+            .unzip();
+        let texts: Vec<_> = texts.into_iter().flatten().collect();
+        Pieces {
+            body: Mesh::joined(&bodies),
+            text: (!texts.is_empty()).then(|| Mesh::joined(&texts)),
+        }
+    }
+
+    /// The part before it is cut.
+    fn whole(&self) -> Pieces {
+        let body = match self {
+            Self::Bin(options, _) => {
                 let parts = hollow_bin_parts(options);
-                Pieces {
+                return Pieces {
                     body: parts.bin,
                     text: parts.text,
-                }
+                };
             }
-            Self::Baseplate(options, Some(split)) => Pieces {
-                body: Mesh::joined(&split_baseplate(options, split)),
-                text: None,
-            },
-            Self::Baseplate(..) | Self::ShadowBox(_) => Pieces {
-                body: self.mesh(),
-                text: None,
-            },
+            Self::Baseplate(options, _) => baseplate(options),
+            Self::ShadowBox(options, _) => shadow_box(options),
+        };
+        Pieces { body, text: None }
+    }
+
+    /// The pieces, row by row and not turned. Text is only on some of them.
+    fn cut(&self, split: &Split) -> Vec<Pieces> {
+        // Baseplates are built in pieces, with square corners at the cuts.
+        if let Self::Baseplate(options, _) = self {
+            let bodies = split_baseplate(options, split).into_iter();
+            return bodies.map(|body| Pieces { body, text: None }).collect();
         }
+        let whole = self.whole();
+        let mut texts = whole.text.map(|text| split_bin(&text, split).into_iter());
+        let bodies = split_bin(&whole.body, split).into_iter();
+        bodies
+            .map(|body| {
+                let text = texts.as_mut().and_then(Iterator::next);
+                let text = text.filter(|text| !text.triangles.is_empty());
+                Pieces { body, text }
+            })
+            .collect()
     }
 
     /// What to call the body in a file.
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Bin(_) => "Bin",
+            Self::Bin(..) => "Bin",
             Self::Baseplate(..) => "Baseplate",
-            Self::ShadowBox(_) => "Shadow box",
+            Self::ShadowBox(..) => "Shadow box",
         }
     }
 
     /// A name for its file, without an extension.
     pub fn file_stem(&self) -> String {
-        match self {
-            Self::Bin(options) => {
+        let stem = match self {
+            Self::Bin(options, _) => {
                 let BinUnits {
                     length,
                     width,
@@ -192,7 +248,7 @@ impl Part {
                 }
                 stem
             }
-            Self::ShadowBox(options) => {
+            Self::ShadowBox(options, _) => {
                 let BinUnits {
                     length,
                     width,
@@ -202,7 +258,7 @@ impl Part {
                 let magnets = magnets(options.magnet);
                 format!("shadow-box-{length}x{width}x{height}{lip}{magnets}")
             }
-            Self::Baseplate(options, split) => {
+            Self::Baseplate(options, _) => {
                 let BaseplateUnits { length, width } = options.units;
                 let magnets = magnets(options.magnet);
                 let screws = if options.screw.is_some() {
@@ -217,10 +273,12 @@ impl Part {
                     let [length, width, _] = options.outside_size().map(hundredths);
                     format!("-{length}x{width}mm")
                 };
-                let pieces = split.as_ref().map(Split::count);
-                let pieces = pieces.map_or(String::new(), |count| format!("-{count}-pieces"));
-                format!("baseplate-{length}x{width}{outside}{magnets}{screws}{pieces}")
+                format!("baseplate-{length}x{width}{outside}{magnets}{screws}")
             }
+        };
+        match self.split() {
+            Some(split) => format!("{stem}-{}-pieces", split.count()),
+            None => stem,
         }
     }
 }
@@ -240,6 +298,8 @@ fn for_file_name(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gridfinity::{Font, LabelTab, Side, TabPosition, TabText, TextStyle};
+
     use super::*;
 
     #[test]
@@ -261,7 +321,7 @@ mod tests {
             screw: None,
         };
         let whole = Part::Baseplate(options, None);
-        assert!(whole.baseplate_pieces().is_empty());
+        assert!(whole.split().is_none());
         for turned in [false, true] {
             let split = Split {
                 columns: vec![2, 1],
@@ -269,7 +329,7 @@ mod tests {
                 turned,
             };
             let part = Part::Baseplate(options, Some(split));
-            let pieces = part.baseplate_pieces();
+            let pieces = part.objects();
             let names = pieces.iter().map(|(name, _)| name.as_str());
             let expected = [
                 "Baseplate, row 1, column 1",
@@ -288,12 +348,103 @@ mod tests {
                 })
             };
             let turn = |[x, y]: [f64; 2]| if turned { [y, x] } else { [x, y] };
-            assert_eq!(size(&pieces[0].1), turn([84.0, 42.0]));
+            assert_eq!(size(&pieces[0].1.body), turn([84.0, 42.0]));
             assert_eq!(size(&part.mesh()), turn([136.0, 94.0]));
             assert_eq!(size(&part.pieces().body), [136.0, 94.0]);
             assert_eq!(part.preview_size(), [136.0, 94.0, 5.0]);
             assert_eq!(part.outside_size(), [126.0, 84.0, 5.0]);
         }
+    }
+
+    #[test]
+    fn a_bin_is_cut_with_its_label() {
+        let fonts = eframe::egui::FontDefinitions::default().font_data;
+        let font = Font::new((*fonts["Ubuntu-Light"].font).as_ref().to_vec(), 0).unwrap();
+        for style in [TextStyle::Raised, TextStyle::Engraved] {
+            let options = BinOptions {
+                units: BinUnits {
+                    length: 3,
+                    width: 2,
+                    height: 3,
+                },
+                stacking_lip: true,
+                label_tab: Some(LabelTab {
+                    side: Side::Back,
+                    position: TabPosition::Recessed,
+                    text: Some(TabText {
+                        text: "M3".to_owned(),
+                        font: font.clone(),
+                        size: 5.0,
+                        underlined: false,
+                        style,
+                        depth: 0.6,
+                    }),
+                }),
+                scoop: None,
+                magnet: None,
+            };
+            let split = Split {
+                columns: vec![1, 1, 1],
+                rows: vec![1, 1],
+                turned: true,
+            };
+            let part = Part::Bin(options.clone(), Some(split));
+            assert_eq!(part.file_stem(), "bin-3x2x3-M3-6-pieces");
+            let objects = part.objects();
+            // The text is short enough for the piece in the middle.
+            let with_text: Vec<_> = objects
+                .iter()
+                .filter(|(_, piece)| piece.text.is_some())
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert_eq!(with_text, ["Bin, row 2, column 2"]);
+            assert_eq!(objects.len(), 6);
+            assert!(part.pieces().text.is_some());
+
+            // Formats with one mesh have the text on the bin as well.
+            let bounds = |meshes: &[&Mesh]| {
+                [0, 1, 2].map(|i| {
+                    let values = meshes.iter().flat_map(|m| &m.vertices).map(|v| v[i]);
+                    let highest = values.clone().fold(f64::MIN, f64::max);
+                    highest - values.fold(f64::MAX, f64::min)
+                })
+            };
+            let bodies: Vec<_> = objects.iter().map(|(_, piece)| &piece.body).collect();
+            let [length, width, _] = options.outside_size();
+            for size in [bounds(&bodies), bounds(&[&part.mesh()])] {
+                assert!((size[0] - (width + 10.0)).abs() < 1e-3, "{size:?}");
+                assert!((size[1] - (length + 20.0)).abs() < 1e-3, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shadow_box_says_what_its_pieces_are() {
+        let options = ShadowBoxOptions {
+            units: BinUnits {
+                length: 2,
+                width: 1,
+                height: 3,
+            },
+            stacking_lip: false,
+            magnet: None,
+            clearance: 0.5,
+            items: Vec::new(),
+        };
+        let split = Split {
+            columns: vec![1, 1],
+            rows: vec![1],
+            turned: false,
+        };
+        let part = Part::ShadowBox(options, Some(split));
+        assert_eq!(part.file_stem(), "shadow-box-2x1x3-no-lip-2-pieces");
+        let names: Vec<_> = part.objects().into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            ["Shadow box, row 1, column 1", "Shadow box, row 1, column 2"]
+        );
+        assert_eq!(part.preview_size(), [93.5, 41.5, 21.0]);
+        assert_eq!(part.outside_size(), [83.5, 41.5, 21.0]);
     }
 
     #[test]
