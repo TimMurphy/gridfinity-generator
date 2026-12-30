@@ -121,6 +121,17 @@ pub fn dialog_page(
 /// Shows something over the rest of the window, with a title and a button to close
 /// it. Returns true once it should close.
 pub fn dialog(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bool {
+    dialog_with(ctx, title, "Close", add)
+}
+
+/// Like [`dialog`], for something that the user can still cancel. Returns true if they
+/// did.
+pub fn question(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bool {
+    dialog_with(ctx, title, "Cancel", add)
+}
+
+/// `close` is the name of the button that closes it.
+fn dialog_with(ctx: &egui::Context, title: &str, close: &str, add: impl FnOnce(&mut Ui)) -> bool {
     /// The most width that is easy to read.
     const WIDTH: f32 = 600.0;
 
@@ -135,7 +146,7 @@ pub fn dialog(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui)) -> bo
             .horizontal(|ui| {
                 ui.label(RichText::new(title).size(18.0));
                 let end = Layout::right_to_left(Align::Center);
-                ui.with_layout(end, |ui| ui.button("Close").clicked()).inner
+                ui.with_layout(end, |ui| ui.button(close).clicked()).inner
             })
             .inner;
         add(ui);

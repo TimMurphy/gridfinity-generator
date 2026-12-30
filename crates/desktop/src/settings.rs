@@ -7,9 +7,9 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use gridfinity::{
-    Bed, BinUnits, Drawer, LengthEdging, Magnet, NARROWEST_FINGER_SCOOP, Paper, SHALLOWEST_POCKET,
-    SHALLOWEST_TEXT, SMALLEST_SCOOP, Screw, Side, TabPosition, TextStyle, WidthEdging,
-    deepest_pocket, deepest_text, largest_scoop,
+    Bed, BinUnits, Drawer, LengthEdging, Magnet, NARROWEST_FINGER_SCOOP, SHALLOWEST_POCKET,
+    SHALLOWEST_TEXT, SMALLEST_SCOOP, Screw, TabPosition, TextStyle, WidthEdging, deepest_pocket,
+    deepest_text, largest_scoop,
 };
 
 use crate::app::{Kind, MAX_UNITS};
@@ -17,10 +17,11 @@ use crate::bed::BEDS;
 use crate::drawer::{DRAWERS, SPACES};
 use crate::label::{LONGEST_TEXT, LabelChoices, TEXT_SIZES};
 use crate::new_version::VersionCheck;
-use crate::part::{Colours, colour_code, read_colour};
+use crate::part::Colours;
 use crate::photo_import::{PhotoSettings, SENSITIVITIES};
 use crate::save::replace_file;
 use crate::shadow::{CLEARANCES, NewItems, WIDEST_SCOOP};
+use crate::value::Value;
 
 /// How far the preview can be turned and tilted at the start, in degrees.
 pub const VIEW_TURNS: RangeInclusive<f64> = -180.0..=180.0;
@@ -120,138 +121,6 @@ impl Default for Settings {
     }
 }
 
-/// One value, for reading and writing it as text.
-enum Value<'a> {
-    Switch(&'a mut bool),
-    Whole(&'a mut u32, RangeInclusive<u32>),
-    Number(&'a mut f64, RangeInclusive<f64>),
-    Colour(&'a mut [u8; 3]),
-    /// One line, with the most characters.
-    Text(&'a mut String, usize),
-    Name(&'a mut dyn Named),
-}
-
-/// One of a few choices, each with a name.
-trait Named {
-    fn name(&self) -> &'static str;
-    /// Returns false if there is no choice with this name.
-    fn set(&mut self, name: &str) -> bool;
-}
-
-macro_rules! named {
-    ($kind:ident { $($choice:ident: $name:literal),+ $(,)? }) => {
-        impl Named for $kind {
-            fn name(&self) -> &'static str {
-                match self {
-                    $(Self::$choice => $name,)+
-                }
-            }
-
-            fn set(&mut self, name: &str) -> bool {
-                *self = match name {
-                    $($name => Self::$choice,)+
-                    _ => return false,
-                };
-                true
-            }
-        }
-    };
-}
-
-named!(Kind {
-    Bin: "hollow bin",
-    ShadowBox: "shadow box",
-    Baseplate: "baseplate"
-});
-named!(Side {
-    Back: "back",
-    Front: "front",
-    Left: "left",
-    Right: "right"
-});
-named!(LengthEdging {
-    Both: "both",
-    Left: "left",
-    Right: "right"
-});
-named!(WidthEdging {
-    Both: "both",
-    Front: "front",
-    Back: "back"
-});
-named!(TabPosition {
-    Recessed: "recessed",
-    TopAligned: "top aligned",
-    BottomAligned: "bottom aligned",
-});
-named!(TextStyle {
-    Raised: "raised",
-    Engraved: "engraved"
-});
-named!(Paper {
-    A4: "A4",
-    Letter: "Letter"
-});
-named!(VersionCheck {
-    Ask: "ask",
-    On: "on",
-    Off: "off"
-});
-
-impl Value<'_> {
-    fn write(&self) -> String {
-        match self {
-            Self::Switch(value) => if **value { "on" } else { "off" }.to_owned(),
-            Self::Whole(value, _) => value.to_string(),
-            Self::Number(value, _) => value.to_string(),
-            Self::Colour(value) => colour_code(**value),
-            Self::Text(value, _) => value.trim().to_owned(),
-            Self::Name(value) => value.name().to_owned(),
-        }
-    }
-
-    /// Returns false if the text makes no sense, and then changes nothing. Numbers
-    /// are kept within what the app allows.
-    fn read(self, text: &str) -> bool {
-        match self {
-            Self::Switch(value) => {
-                *value = match text {
-                    "on" => true,
-                    "off" => false,
-                    _ => return false,
-                };
-            }
-            Self::Whole(value, range) => {
-                let Ok(number) = text.parse::<u32>() else {
-                    return false;
-                };
-                *value = number.clamp(*range.start(), *range.end());
-            }
-            Self::Number(value, range) => {
-                let Some(number) = text.parse::<f64>().ok().filter(|n| n.is_finite()) else {
-                    return false;
-                };
-                *value = number.clamp(*range.start(), *range.end());
-            }
-            Self::Colour(value) => {
-                let Some(colour) = read_colour(text) else {
-                    return false;
-                };
-                *value = colour;
-            }
-            Self::Text(value, longest) => {
-                *value = text
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(longest)
-                    .collect();
-            }
-            Self::Name(value) => return value.set(text),
-        }
-        true
-    }
-}
-
 /// The most that text can stand out or go in, on any tab.
 pub fn deepest_of_all() -> f64 {
     let styles = [TextStyle::Raised, TextStyle::Engraved];
@@ -261,6 +130,15 @@ pub fn deepest_of_all() -> f64 {
         })
     });
     tabs.fold(SHALLOWEST_TEXT, f64::max)
+}
+
+/// The heads allowed for any screw.
+pub fn all_heads() -> RangeInclusive<f64> {
+    let narrowest = Screw {
+        diameter: *Screw::DIAMETERS.start(),
+        head_diameter: 0.0,
+    };
+    narrowest.head_diameters()
 }
 
 impl Settings {
@@ -349,10 +227,6 @@ impl Settings {
             gap,
         } = new_items;
         let (min, max) = (BinUnits::MIN, MAX_UNITS);
-        let narrow = Screw {
-            diameter: *Screw::DIAMETERS.start(),
-            head_diameter: 0.0,
-        };
 
         visit("part", Name(kind));
         visit("length", Whole(length, min.length..=max.length));
@@ -387,10 +261,7 @@ impl Settings {
         visit("drawer width edging", Name(width_edging));
         visit("screw holes", Switch(screw_holes));
         visit("screw diameter", Number(screw_diameter, Screw::DIAMETERS));
-        visit(
-            "screw head diameter",
-            Number(head_diameter, narrow.head_diameters()),
-        );
+        visit("screw head diameter", Number(head_diameter, all_heads()));
         visit("split baseplates", Switch(split));
         visit("bed length", Number(bed_length, BEDS));
         visit("bed width", Number(bed_width, BEDS));
@@ -501,33 +372,7 @@ pub mod tests {
     /// Settings that are all different from the original ones.
     pub fn changed() -> Settings {
         let mut settings = Settings::default();
-        settings.each(|name, value| match value {
-            Value::Switch(value) => *value ^= true,
-            Value::Whole(value, _) => *value += 1,
-            Value::Number(value, range) => {
-                let less = *value - 0.25;
-                *value = if range.contains(&less) {
-                    less
-                } else {
-                    *value + 0.25
-                };
-            }
-            Value::Colour(value) => *value = value.map(|v| v ^ 0x5a),
-            Value::Text(value, _) => *value = format!("My {name} = #1"),
-            Value::Name(value) => {
-                let old = value.name();
-                let others = [
-                    "baseplate",
-                    "left",
-                    "front",
-                    "top aligned",
-                    "engraved",
-                    "Letter",
-                    "off",
-                ];
-                assert!(others.iter().any(|name| value.set(name)) && value.name() != old);
-            }
-        });
+        settings.each(|name, value| value.change(name));
         settings
     }
 
